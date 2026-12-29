@@ -61,6 +61,7 @@ pub enum Tick {
     /// What is being dragged hangs straight again.
     Level,
     Reveal,
+    Hide,
     /// Is the window on the pointer still wanted there?
     Haul,
     /// Track the press across gaps in the bar or scroll to more rows in Settings.
@@ -658,7 +659,18 @@ impl App {
             Tick::Reveal => {
                 if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
+                    self.cancel(Tick::Hide);
                     self.look_around();
+                }
+            }
+            Tick::Hide => {
+                if let Some(m) = self.revealed {
+                    let near = !self.covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
+                    let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || self.tray_menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
+                    if !near && !busy {
+                        self.revealed = None;
+                        self.aside();
+                    }
                 }
             }
             Tick::Hop => self.hop(),
@@ -1603,13 +1615,18 @@ impl App {
             self.dirty |= topic::CLOCK;
         }
         if let Some(m) = self.revealed {
-            // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
             let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
-            let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
+            let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || self.tray_menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
             if !near && !busy {
-                self.revealed = None;
+                if covered.contains(&m) || self.st.cfg.bar.auto_hide.hide_ms == 0 {
+                    self.cancel(Tick::Hide);
+                    self.revealed = None;
+                } else if !self.waiting(Tick::Hide) {
+                    self.after(Tick::Hide, self.st.cfg.bar.auto_hide.hide_ms as u64);
+                }
             } else {
-                self.after(Tick::Look, 400);
+                self.cancel(Tick::Hide);
+                self.after(Tick::Look, 250);
             }
         }
         self.covered = covered;
@@ -1650,23 +1667,24 @@ impl App {
             let full = self.covered.contains(&id);
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
-            let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
-            // It does not leave from under the pointer, except for something that is full screen.
+            let desktop_empty = !self.st.wins.iter().any(|w| w.monitor == id && !w.minimized);
+            let always_away = self.st.cfg.bar.hide == Hide::Always && !(self.st.cfg.bar.auto_hide.show_on_desktop && desktop_empty);
+            let away = full || always_away || self.reached.contains(&id);
+            let attention_here = self.st.cfg.bar.auto_hide.peek_attention && !full && self.st.wins.iter().any(|w| w.monitor == id && self.st.attention.contains(&w.hwnd));
             if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
-                self.after(Tick::Look, 400);
+                self.cancel(Tick::Hide);
+                self.after(Tick::Look, 250);
             }
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
-            // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
-            // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {
                 away,
-                revealed: self.revealed == Some(id),
+                revealed: self.revealed == Some(id) || attention_here,
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: self.st.cfg.bar.home_tile.popups_enabled() && (pointed || shot || self.news(full)),
@@ -1709,7 +1727,8 @@ impl App {
         (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, 0).0)
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
+        let edge = self.st.cfg.bar.auto_hide.edge_px.clamp(2, 12) as f32;
+        self.depth(s).is_some_and(|d| (d as f32) <= ((edge + 3.0) * s.scale).max(4.0))
     }
     fn near(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) < (crate::layout::strip(&self.st, s.ctx) + 18.0).max(80.0) * s.scale)
@@ -2403,6 +2422,9 @@ impl App {
             if was.bar.reserve_space != now.bar.reserve_space || was.bar.hide != now.bar.hide {
                 self.reserve();
                 self.look_around();
+            } else if was.bar.auto_hide != now.bar.auto_hide {
+                self.look_around();
+                self.dirty |= topic::VIEW;
             }
         }
         if !now.bar.home_tile.popups_enabled() && was.bar.home_tile.popups_enabled() {

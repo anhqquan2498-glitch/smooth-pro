@@ -583,6 +583,13 @@ fn rows(l: &mut List, p: Page) {
                 if home_tile.popups_enabled() {
                     l.note(tr("The pill still comes out for notifications, codes and the volume."));
                 }
+                l.adjust(tr("Reveal delay"), tr("Wait before showing when touching the edge"), cfg.bar.auto_hide.reveal_ms.into(), Control::RevealDelay, " ms");
+                l.adjust(tr("Hide delay"), tr("Wait after the pointer leaves before hiding"), cfg.bar.auto_hide.hide_ms.into(), Control::HideDelay, " ms");
+                l.adjust(tr("Edge trigger size"), tr("Thickness of the screen-edge reveal strip"), cfg.bar.auto_hide.edge_px.into(), Control::EdgeTrigger, " px");
+                if cfg.bar.hide == Hide::Always {
+                    l.toggle(tr("Show on empty desktop"), tr("Keep the taskbar visible when no window is open"), cfg.bar.auto_hide.show_on_desktop, |c| c.bar.auto_hide.show_on_desktop ^= true);
+                }
+                l.toggle(tr("Show when an app needs attention"), tr("Reveal the taskbar when a window flashes"), cfg.bar.auto_hide.peek_attention, |c| c.bar.auto_hide.peek_attention ^= true);
             }
             l.section(tr("Apps"));
             l.button(tr("Apps and profiles"), tr("Chrome, window groups and click actions"), tr("Configure"), Act::Open(What::Settings(Page::Apps)));

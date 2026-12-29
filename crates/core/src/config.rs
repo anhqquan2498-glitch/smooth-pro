@@ -259,7 +259,7 @@ pub struct Bar {
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
-    /// Only while the bar never hides.
+    pub auto_hide: AutoHide,
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
@@ -274,6 +274,22 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutoHide {
+    pub reveal_ms: u16,
+    pub hide_ms: u16,
+    pub edge_px: u8,
+    pub show_on_desktop: bool,
+    pub peek_attention: bool,
+}
+
+impl Default for AutoHide {
+    fn default() -> Self {
+        Self { reveal_ms: 30, hide_ms: 350, edge_px: 3, show_on_desktop: false, peek_attention: true }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -926,6 +942,7 @@ impl Default for Bar {
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
+            auto_hide: AutoHide::default(),
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
@@ -1073,6 +1090,9 @@ impl Config {
         seen.clear();
         self.bar.hidden_widgets.retain(|i| !i.fixed() && !i.system() && self.bar.order.contains(i) && seen.insert(*i));
         self.bar.geometry.repair();
+        self.bar.auto_hide.reveal_ms = self.bar.auto_hide.reveal_ms.min(600);
+        self.bar.auto_hide.hide_ms = self.bar.auto_hide.hide_ms.min(2000);
+        self.bar.auto_hide.edge_px = self.bar.auto_hide.edge_px.clamp(2, 12);
         self.bar.home_tile.volume_ms = self.bar.home_tile.volume_ms.clamp(500, 8000);
         self.look.panel_ms = self.look.panel_ms.min(800);
         self.context.repair();
@@ -1233,6 +1253,22 @@ mod tests {
             assert_eq!(restored.bar.reserve_space, on);
             assert_eq!(restored.bar.hide, Hide::Never);
         }
+    }
+
+    #[test]
+    fn auto_hide_defaults_round_trip_and_clamp() {
+        let mut c = Config::default();
+        assert_eq!(c.bar.auto_hide, AutoHide { reveal_ms: 30, hide_ms: 350, edge_px: 3, show_on_desktop: false, peek_attention: true });
+        c.bar.auto_hide = AutoHide { reveal_ms: 9999, hide_ms: 9999, edge_px: 0, show_on_desktop: true, peek_attention: false };
+        c.repair();
+        assert_eq!(c.bar.auto_hide.reveal_ms, 600);
+        assert_eq!(c.bar.auto_hide.hide_ms, 2000);
+        assert_eq!(c.bar.auto_hide.edge_px, 2);
+        let restored = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(restored.bar.auto_hide, c.bar.auto_hide);
+        c.bar.auto_hide.edge_px = 50;
+        c.repair();
+        assert_eq!(c.bar.auto_hide.edge_px, 12);
     }
 
     #[test]

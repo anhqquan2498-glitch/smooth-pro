@@ -75,11 +75,13 @@ impl App {
         match e {
             Ev::Move(h, x, y) => self.moved(h, x, y),
             Ev::Leave(h) => {
-                // Automatic checks only pretend to have a pointer, so Windows says it is not here.
                 if matches!(self.grab, Grab::None) && !self.run.hands_off {
                     if let Some(n) = self.index(h) {
                         self.point(n, None);
                     }
+                }
+                if self.revealed.is_some() {
+                    self.after(Tick::Look, 50);
                 }
             }
             Ev::Press(h, b, x, y) => self.press(h, b, x, y),
@@ -99,17 +101,23 @@ impl App {
 
     /// The pointer moved on screen `n`; if the bar is away, see whether it is being called.
     fn at_the_edge(&mut self, n: usize) {
-        // What is full screen has the edge to itself: a video has buttons there, and in a game the
-        // pointer goes anywhere without being seen.
         if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
             return;
         }
         let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
         self.screens[n].touched(&self.st, self.motion, x);
-        self.after(Tick::Reveal, 30);
+        let delay = self.st.cfg.bar.auto_hide.reveal_ms as u64;
+        if delay == 0 {
+            self.revealed = Some(self.screens[n].m.id);
+            self.cancel(Tick::Hide);
+            self.look_around();
+        } else {
+            self.after(Tick::Reveal, delay);
+        }
     }
     fn moved(&mut self, h: isize, x: i32, y: i32) {
         let Some(n) = self.index(h) else { return };
+        let (x, y) = self.screens[n].input_to_monitor(x, y);
         let pos = (self.screens[n].m.x + x, self.screens[n].m.y + y);
         self.last = pos;
         if self.switch_cursor.is_some() && pointer_moved(&mut self.switch_cursor, pos) && matches!(self.hover, Some((_, Slot::Sheet, _))) {
@@ -497,6 +505,7 @@ impl App {
             return self.let_go();
         }
         self.cancel(Tick::TileDrag);
+        let (x, y) = self.screens[n].input_to_monitor(x, y);
         let (x, y) = self.screens[n].point(x, y);
         self.point(n, Some((x, y)));
         self.hide_tip();
@@ -598,6 +607,7 @@ impl App {
             self.moved(h, x, y);
         }
         self.cancel(Tick::TileDrag);
+        let (x, y) = self.screens[n].input_to_monitor(x, y);
         let (x, y) = self.screens[n].point(x, y);
         let monitor = self.screens[n].m.id;
         if self.shown.pressed_row.take().is_some() {
@@ -944,6 +954,7 @@ impl App {
 
     fn wheel(&mut self, h: isize, delta: i32, x: i32, y: i32) {
         let Some(n) = self.index(h) else { return };
+        let (x, y) = self.screens[n].input_to_monitor(x, y);
         let (x, y) = self.screens[n].point(x, y);
         let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
         if slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.buttons.wheel {
@@ -1398,7 +1409,8 @@ impl App {
                 let s = &self.screens[n];
                 if let Some(r) = s.surface(slot).and_then(|f| Some(f.page.caret()?.offset(f.rect.x, f.rect.y))) {
                     let r = crate::surface::px(r, s.scale);
-                    win::caret(s.input, r.x as i32, r.y as i32, r.h as i32);
+                    let (cx, cy) = s.monitor_to_input(r.x as i32, r.y as i32);
+                    win::caret(s.input, cx, cy, r.h as i32);
                 }
             }
         }
@@ -1585,6 +1597,8 @@ impl App {
         let Some(n) = self.index(h) else { return };
         match at {
             Some((x, y)) => {
+                let (x, y) = self.screens[n].input_to_monitor(x, y);
+                self.last = (self.screens[n].m.x + x, self.screens[n].m.y + y);
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].point(x, y);
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));

@@ -173,6 +173,8 @@ pub struct Overlay {
     /// What is being dragged out of the stash.
     held: Option<Held>,
     region: Vec<(i32, i32, i32, i32, i32)>,
+    pub input_origin: (i32, i32),
+    input_bounds: (i32, i32, i32, i32),
     pub side: Side,
     /// The pill is out without the others, so it takes the middle of the screen.
     alone: bool,
@@ -235,6 +237,8 @@ impl Overlay {
             shot_flight: None,
             held: None,
             region: vec![],
+            input_origin: (0, 0),
+            input_bounds: (0, 0, 1, 1),
             side: Side::Here,
             alone: false,
             unseen: false,
@@ -248,6 +252,12 @@ impl Overlay {
     /// Pixels of the window as units of the interface.
     pub fn point(&self, x: i32, y: i32) -> (f32, f32) {
         (x as f32 / self.scale, y as f32 / self.scale)
+    }
+    pub fn input_to_monitor(&self, x: i32, y: i32) -> (i32, i32) {
+        (x + self.input_origin.0, y + self.input_origin.1)
+    }
+    pub fn monitor_to_input(&self, x: i32, y: i32) -> (i32, i32) {
+        (x - self.input_origin.0, y - self.input_origin.1)
     }
 
     pub fn restyle(&mut self, st: &State, motion: Motion, walls: &Wallpapers) -> Result<()> {
@@ -602,8 +612,7 @@ impl Overlay {
         let k = self.scale;
         let mut v: Vec<_> = vec![];
         if self.side != Side::Here && !self.kept_off {
-            // A thread at the edge brings the bar back.
-            let strip = (2.0 * k).round().max(2.0) as i32;
+            let strip = (st.cfg.bar.auto_hide.edge_px.clamp(2, 12) as f32 * k).round().max(2.0) as i32;
             let y = if st.edge(self.m.id) == Edge::Bottom { self.m.h - strip } else { 0 };
             v.push((0, y, self.m.w, y + strip, 0));
         }
@@ -621,7 +630,12 @@ impl Overlay {
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(st, self.m.id, &s.what, s.rect.h) * k) as i32));
         }
         if v != self.region {
-            win::region(self.input, &v);
+            let (rel_bounds, local_boxes) = input_layout(&v, (self.m.w, self.m.h), st.edge(self.m.id) == Edge::Bottom);
+            let screen_bounds = (self.m.x + rel_bounds.0, self.m.y + rel_bounds.1, rel_bounds.2, rel_bounds.3);
+            let moved = rel_bounds != self.input_bounds;
+            self.input_origin = (rel_bounds.0, rel_bounds.1);
+            self.input_bounds = rel_bounds;
+            win::region(self.input, moved.then_some(screen_bounds), &local_boxes);
             self.region = v;
         }
     }
@@ -954,7 +968,37 @@ impl Overlay {
     }
 }
 
-// A floating notification must not intercept input between it and the screen edge.
+type Bounds = (i32, i32, i32, i32);
+type RegionBox = (i32, i32, i32, i32, i32);
+
+fn input_layout(boxes: &[RegionBox], monitor: (i32, i32), bottom: bool) -> (Bounds, Vec<RegionBox>) {
+    if boxes.is_empty() {
+        return ((0, 0, 1, 1), vec![]);
+    }
+    let (mw, mh) = (monitor.0.max(1), monitor.1.max(1));
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    for &(l, t, r, b, _) in boxes {
+        min_x = min_x.min(l);
+        min_y = min_y.min(t);
+        max_x = max_x.max(r);
+        max_y = max_y.max(b);
+    }
+    min_x = min_x.clamp(0, mw - 1);
+    min_y = min_y.clamp(0, mh - 1);
+    max_x = max_x.clamp(min_x + 1, mw);
+    max_y = max_y.clamp(min_y + 1, mh);
+    if max_x - min_x >= mw && max_y - min_y >= mh && mh > 1 {
+        if bottom {
+            min_y += 1;
+        } else {
+            max_y -= 1;
+        }
+    }
+    let bounds = (min_x, min_y, (max_x - min_x).max(1), (max_y - min_y).max(1));
+    let local = boxes.iter().map(|&(l, t, r, b, q)| (l - min_x, t - min_y, r - min_x, b - min_y, q)).collect();
+    (bounds, local)
+}
+
 fn extends_to_edge(st: &State, w: &What) -> bool {
     matches!(w, What::Island(i) if *i != Island::Pill || st.home_in_row())
 }
@@ -1001,5 +1045,21 @@ mod tests {
         assert_eq!(Side::of(Scene { news: true, middle: true, ..away }), Side::Pill);
         assert_eq!(Side::of(Scene { middle: true, ..away }), Side::Panel);
         assert!(Side::Pill.shows(Island::Pill) && !Side::Pill.shows(Island::Apps));
+    }
+
+    #[test]
+    fn input_layout_never_covers_full_monitor() {
+        let (bounds, local) = input_layout(&[], (1920, 1080), true);
+        assert_eq!(bounds, (0, 0, 1, 1));
+        assert!(local.is_empty());
+
+        let (bounds, local) = input_layout(&[(400, 1020, 1520, 1080, 16), (1700, 1030, 1910, 1075, 12)], (1920, 1080), true);
+        assert_eq!(bounds, (400, 1020, 1510, 60));
+        assert_eq!(local, vec![(0, 0, 1120, 60, 16), (1300, 10, 1510, 55, 12)]);
+
+        let (bounds_bottom, _) = input_layout(&[(0, 0, 1920, 1080, 0)], (1920, 1080), true);
+        assert_eq!(bounds_bottom, (0, 1, 1920, 1079));
+        let (bounds_top, _) = input_layout(&[(0, 0, 1920, 1080, 0)], (1920, 1080), false);
+        assert_eq!(bounds_top, (0, 0, 1920, 1079));
     }
 }

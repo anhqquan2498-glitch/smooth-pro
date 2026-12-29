@@ -389,7 +389,7 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         let common = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
         let show = CreateWindowExW(common | WS_EX_TRANSPARENT | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
         let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
-        let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
+        let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, 1, 1, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
         SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
         for h in [show, input] {
             let on = BOOL(1);
@@ -402,8 +402,11 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
     }
 }
 /// Let the window take clicks in these rounded boxes (`left, top, right, bottom, radius`) only.
-pub fn region(input: isize, boxes: &[(i32, i32, i32, i32, i32)]) {
+pub fn region(input: isize, bounds: Option<(i32, i32, i32, i32)>, boxes: &[(i32, i32, i32, i32, i32)]) {
     unsafe {
+        if let Some((x, y, w, h)) = bounds {
+            let _ = SetWindowPos(hwnd(input), None, x, y, w.max(1), h.max(1), SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        }
         let all = CreateRectRgn(0, 0, 0, 0);
         for (l, t, r, b, q) in boxes {
             let one = CreateRoundRectRgn(*l, *t, *r + 1, *b + 1, *q * 2, *q * 2);

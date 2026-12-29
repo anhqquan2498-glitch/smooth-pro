@@ -3,7 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Alignment, GroupMode, HomeMode, Island};
+use smooth_core::config::{Alignment, GroupMode, Hide, HomeMode, Island};
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
@@ -237,6 +237,7 @@ fn items(st: &State, sh: &Shared, mut ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 i(g::BELL, tr("System tray"), Act::Open(What::Settings(Page::SystemTray))),
                 i(g::WINDOW, tr("Taskbar settings"), Act::Url("ms-settings:taskbar".into())),
                 None,
+                i(if st.cfg.bar.hide != Hide::Never { g::CHECK } else { g::HIDE }, tr("Auto-hide taskbar"), Act::Set(Rc::new(|c| c.bar.hide = if c.bar.hide == Hide::Never { Hide::Always } else { Hide::Never }))),
                 i(if st.cfg.context.presentation { g::CHECK } else { g::SCREEN }, tr("Presentation mode"), Act::Set(Rc::new(|c| c.context.presentation ^= true))),
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
