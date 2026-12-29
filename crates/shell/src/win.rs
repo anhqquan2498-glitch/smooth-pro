@@ -405,7 +405,7 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
 pub fn region(input: isize, bounds: Option<(i32, i32, i32, i32)>, boxes: &[(i32, i32, i32, i32, i32)]) {
     unsafe {
         if let Some((x, y, w, h)) = bounds {
-            let _ = SetWindowPos(hwnd(input), None, x, y, w.max(1), h.max(1), SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            let _ = SetWindowPos(hwnd(input), Some(HWND_TOPMOST), x, y, w.max(1), h.max(1), SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         }
         let all = CreateRectRgn(0, 0, 0, 0);
         for (l, t, r, b, q) in boxes {

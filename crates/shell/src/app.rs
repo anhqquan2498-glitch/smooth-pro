@@ -210,6 +210,7 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    attention_peek: HashMap<isize, Instant>,
     pub game: bool,
     game_candidate: Option<(bool, Instant)>,
     visible: bool,
@@ -319,6 +320,7 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            attention_peek: HashMap::new(),
             game: false,
             game_candidate: None,
             visible: true,
@@ -670,6 +672,8 @@ impl App {
                     if !near && !busy {
                         self.revealed = None;
                         self.aside();
+                    } else {
+                        self.after(Tick::Look, 250);
                     }
                 }
             }
@@ -875,6 +879,13 @@ impl App {
                 if let Some(id) = self.st.owner.get(&h).cloned() {
                     self.poke(&id, Poke::Hop(LEAP));
                 }
+                if self.st.cfg.bar.auto_hide.peek_attention {
+                    if let Some(mon) = self.st.wins.iter().find(|w| w.hwnd == h).map(|w| w.monitor) {
+                        self.attention_peek.insert(mon, Instant::now() + Duration::from_secs(4));
+                        self.after(Tick::Look, 4100);
+                        self.aside();
+                    }
+                }
             }
             return;
         }
@@ -967,6 +978,9 @@ impl App {
             self.st.active = h;
             self.refresh_keyboard(false);
             self.st.attention.remove(&h);
+            let wins = &self.st.wins;
+            let attention = &self.st.attention;
+            self.attention_peek.retain(|mon, _| wins.iter().any(|w| w.monitor == *mon && attention.contains(&w.hwnd)));
             self.dirty |= topic::APPS;
         }
         self.used.0 = self.st.owner.get(&h).map(|k| self.st.button_key(k).to_string()).unwrap_or_default();
@@ -1628,6 +1642,16 @@ impl App {
                 self.cancel(Tick::Hide);
                 self.after(Tick::Look, 250);
             }
+        } else if self.st.cfg.bar.hide != Hide::Never && !self.waiting(Tick::Reveal) {
+            if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !covered.contains(&s.m.id) && self.at_edge(s)) {
+                let delay = self.st.cfg.bar.auto_hide.reveal_ms as u64;
+                if delay == 0 {
+                    self.revealed = Some(s.m.id);
+                    self.cancel(Tick::Hide);
+                } else {
+                    self.after(Tick::Reveal, delay);
+                }
+            }
         }
         self.covered = covered;
         self.aside();
@@ -1662,6 +1686,8 @@ impl App {
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
+        let now = Instant::now();
+        self.attention_peek.retain(|_, until| *until > now);
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = self.covered.contains(&id);
@@ -1670,7 +1696,7 @@ impl App {
             let desktop_empty = !self.st.wins.iter().any(|w| w.monitor == id && !w.minimized);
             let always_away = self.st.cfg.bar.hide == Hide::Always && !(self.st.cfg.bar.auto_hide.show_on_desktop && desktop_empty);
             let away = full || always_away || self.reached.contains(&id);
-            let attention_here = self.st.cfg.bar.auto_hide.peek_attention && !full && self.st.wins.iter().any(|w| w.monitor == id && self.st.attention.contains(&w.hwnd));
+            let attention_here = self.st.cfg.bar.auto_hide.peek_attention && !full && self.attention_peek.contains_key(&id);
             if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
                 self.cancel(Tick::Hide);
@@ -1964,6 +1990,9 @@ impl App {
             wins::activate(self.before);
         }
         self.before = 0;
+        if self.revealed.is_some() || self.st.cfg.bar.hide != Hide::Never {
+            self.after(Tick::Look, 50);
+        }
     }
     pub fn forget_password(&mut self) {
         self.st.wifi_ask = None;
@@ -1973,6 +2002,9 @@ impl App {
         if self.shown.menu.take().is_some() {
             self.focus = None;
             self.dirty |= topic::VIEW;
+            if self.revealed.is_some() || self.st.cfg.bar.hide != Hide::Never {
+                self.after(Tick::Look, 50);
+            }
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
@@ -2420,6 +2452,12 @@ impl App {
                 self.take_keys();
             }
             if was.bar.reserve_space != now.bar.reserve_space || was.bar.hide != now.bar.hide {
+                if now.bar.hide == Hide::Never {
+                    self.revealed = None;
+                    self.cancel(Tick::Hide);
+                    self.cancel(Tick::Reveal);
+                    self.attention_peek.clear();
+                }
                 self.reserve();
                 self.look_around();
             } else if was.bar.auto_hide != now.bar.auto_hide {

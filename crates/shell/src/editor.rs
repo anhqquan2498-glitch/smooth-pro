@@ -364,11 +364,12 @@ impl Editor {
         let b = &mut saved.bar;
         let h = &now.home_tile;
         let same_popups = b.home_tile.transient == h.transient && b.home_tile.previous_popup == h.previous_popup && b.home_tile.volume_ms == h.volume_ms;
-        if b.reserve_space == now.reserve_space && b.hide == now.hide && same_popups {
+        if b.reserve_space == now.reserve_space && b.hide == now.hide && b.auto_hide == now.auto_hide && same_popups {
             return false;
         }
         b.reserve_space = now.reserve_space;
         b.hide = now.hide;
+        b.auto_hide = now.auto_hide.clone();
         b.home_tile.transient = h.transient;
         b.home_tile.previous_popup = h.previous_popup;
         b.home_tile.volume_ms = h.volume_ms;
@@ -638,5 +639,23 @@ mod tests {
             c.bar.home_tile.toggle_popups();
             assert_eq!(c.bar.home_tile.transient, smooth_core::config::Popups::Center);
         }
+    }
+
+    #[test]
+    fn preview_autosave_preserves_auto_hide_settings() {
+        let mut c = Config::default();
+        let mut e = Editor::default();
+        e.begin(&c);
+        BuiltIn::Midnight.make(&c).apply(&mut c, Parts::ALL);
+        c.bar.auto_hide = smooth_core::config::AutoHide { reveal_ms: 120, hide_ms: 800, edge_px: 6, show_on_desktop: true, peek_attention: false };
+        assert!(e.save_bar_settings(&c.bar));
+        let disk = e.for_disk(&c).into_owned();
+        e.baseline.take().unwrap().restore(&mut c);
+        assert_eq!(disk.bar.auto_hide, c.bar.auto_hide);
+        assert_eq!(c.bar.auto_hide.reveal_ms, 120);
+        assert_eq!(c.bar.auto_hide.hide_ms, 800);
+        assert_eq!(c.bar.auto_hide.edge_px, 6);
+        assert!(c.bar.auto_hide.show_on_desktop);
+        assert!(!c.bar.auto_hide.peek_attention);
     }
 }
