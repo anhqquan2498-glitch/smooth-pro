@@ -306,9 +306,20 @@ pub fn earn_foreground() {
     }
 }
 
+struct ComGuard(bool);
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe {
+                CoUninitialize();
+            }
+        }
+    }
+}
+
 pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
-    let r = std::thread::Builder::new().name(name.into()).stack_size(512 * 1024).spawn(move || unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    let r = std::thread::Builder::new().name(name.into()).stack_size(512 * 1024).spawn(move || {
+        let _com = ComGuard(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok());
         f();
     });
     if let Err(e) = r {
@@ -376,16 +387,23 @@ pub mod session {
             let _ = ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_FLAG_PLANNED);
         }
     }
+    struct OwnedHandle(HANDLE);
+    impl Drop for OwnedHandle {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
     fn allow() -> Result<()> {
         unsafe {
             let mut t = HANDLE::default();
             OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut t)?;
+            let _token = OwnedHandle(t);
             let mut p = TOKEN_PRIVILEGES { PrivilegeCount: 1, ..Default::default() };
             LookupPrivilegeValueW(None, SE_SHUTDOWN_NAME, &mut p.Privileges[0].Luid)?;
             p.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-            let r = AdjustTokenPrivileges(t, false, Some(&p), 0, None, None);
-            let _ = CloseHandle(t);
-            r
+            AdjustTokenPrivileges(t, false, Some(&p), 0, None, None)
         }
     }
     pub fn sleep() {

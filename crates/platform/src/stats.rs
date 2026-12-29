@@ -60,6 +60,28 @@ fn cpu_times() -> (u64, u64) {
     (ft(i), ft(k) + ft(u))
 }
 
+fn aggregate_processes(samples: impl IntoIterator<Item = Process>, n: usize, by_memory: bool) -> Vec<Process> {
+    let mut out: Vec<Process> = vec![];
+    let mut index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for p in samples {
+        let key = p.exe.to_ascii_lowercase();
+        if let Some(&i) = index.get(&key) {
+            out[i].cpu += p.cpu;
+            out[i].memory += p.memory;
+        } else {
+            index.insert(key, out.len());
+            out.push(p);
+        }
+    }
+    if by_memory {
+        out.sort_by_key(|p| std::cmp::Reverse(p.memory));
+    } else {
+        out.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.memory.cmp(&a.memory)));
+    }
+    out.truncate(n);
+    out
+}
+
 impl Sampler {
     pub fn sample(&mut self) -> Stats {
         self.sample_on(0)
@@ -102,14 +124,13 @@ impl Sampler {
         self.drives = seen;
     }
 
-    /// The hungriest programs, processes of one program added together.
     pub fn top(&mut self, n: usize, by_memory: bool) -> Vec<Process> {
-        let mut out: Vec<Process> = vec![];
+        let mut raw: Vec<Process> = vec![];
         let mut seen = std::collections::HashMap::new();
         let (_, total) = cpu_times();
         let dt = total.saturating_sub(self.process_total).max(1);
         unsafe {
-            let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+            let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return raw };
             let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
             let mut more = Process32FirstW(s, &mut e).is_ok();
             while more {
@@ -126,13 +147,7 @@ impl Sampler {
                     let cpu = self.per_process.get(&pid).map_or(0.0, |old| used.saturating_sub(*old) as f32 / dt as f32);
                     seen.insert(pid, used);
                     if !exe.is_empty() {
-                        match out.iter_mut().find(|o| o.exe == exe) {
-                            Some(o) => {
-                                o.cpu += cpu;
-                                o.memory += c.PrivateUsage as u64;
-                            }
-                            None => out.push(Process { exe, cpu, memory: c.PrivateUsage as u64 }),
-                        }
+                        raw.push(Process { exe, cpu, memory: c.PrivateUsage as u64 });
                     }
                 }
                 more = Process32NextW(s, &mut e).is_ok();
@@ -141,13 +156,7 @@ impl Sampler {
         }
         self.per_process = seen;
         self.process_total = total;
-        if by_memory {
-            out.sort_by_key(|p| std::cmp::Reverse(p.memory));
-        } else {
-            out.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.memory.cmp(&a.memory)));
-        }
-        out.truncate(n);
-        out
+        aggregate_processes(raw, n, by_memory)
     }
 }
 
@@ -245,5 +254,25 @@ mod tests {
         assert_eq!(busy((10, 100), (10, 100)), 0.0);
         // After a drive was taken out and another has its number.
         assert_eq!(busy((500, 900), (1, 2)), 0.0);
+    }
+
+    #[test]
+    fn aggregates_processes_case_insensitively_and_sorts() {
+        let samples = vec![
+            Process { exe: r"C:\App\Browser.exe".into(), cpu: 0.2, memory: 100 },
+            Process { exe: r"c:\app\browser.EXE".into(), cpu: 0.3, memory: 250 },
+            Process { exe: r"C:\App\Editor.exe".into(), cpu: 0.5, memory: 200 },
+            Process { exe: r"C:\App\Helper.exe".into(), cpu: 0.1, memory: 500 },
+        ];
+        let by_cpu = aggregate_processes(samples.clone(), 2, false);
+        assert_eq!(by_cpu.len(), 2);
+        assert_eq!(by_cpu[0].exe, r"C:\App\Browser.exe");
+        assert!((by_cpu[0].cpu - 0.5).abs() < 1e-6);
+        assert_eq!(by_cpu[0].memory, 350);
+        assert_eq!(by_cpu[1].exe, r"C:\App\Editor.exe");
+        let by_mem = aggregate_processes(samples, 2, true);
+        assert_eq!(by_mem.len(), 2);
+        assert_eq!(by_mem[0].exe, r"C:\App\Helper.exe");
+        assert_eq!(by_mem[1].exe, r"C:\App\Browser.exe");
     }
 }

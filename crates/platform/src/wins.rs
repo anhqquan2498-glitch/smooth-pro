@@ -38,6 +38,7 @@ struct Owner {
     aumid: String,
     exe: String,
     pid: u32,
+    frame_pid: u32,
 }
 
 /// Remembers who owns which window, so listing them is cheap.
@@ -114,15 +115,15 @@ fn process_aumid(pid: u32) -> Option<String> {
 }
 fn owner_of(h: HWND) -> Owner {
     unsafe {
-        let mut pid = 0;
-        GetWindowThreadProcessId(h, Some(&mut pid));
-        // Store apps live inside a frame that belongs to someone else.
+        let mut frame_pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut frame_pid));
+        let mut pid = frame_pid;
         if class(h) == "ApplicationFrameWindow" {
             if let Ok(c) = FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None) {
                 GetWindowThreadProcessId(c, Some(&mut pid));
             }
         }
-        Owner { aumid: window_aumid(h).or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
+        Owner { aumid: window_aumid(h).or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid, frame_pid }
     }
 }
 
@@ -151,11 +152,9 @@ impl Lister {
                     GetWindowThreadProcessId(h, Some(&mut pid));
                 }
                 let o = owners.entry(id(h)).or_insert_with(|| owner_of(h));
-                if pid != o.pid {
+                if pid != o.frame_pid || (o.pid == o.frame_pid && class(h) == "ApplicationFrameWindow") {
                     *o = owner_of(h);
-                } else if o.exe.rsplit('\\').next().is_some_and(|file| ["chrome.exe", "msedge.exe", "brave.exe"].iter().any(|browser| file.eq_ignore_ascii_case(browser))) {
-                    // Chromium sometimes publishes the profile after the first window event.
-                    // An EXE/process match cannot identify a particular profile.
+                } else if o.aumid.is_empty() && o.exe.rsplit('\\').next().is_some_and(|file| ["chrome.exe", "msedge.exe", "brave.exe"].iter().any(|browser| file.eq_ignore_ascii_case(browser))) {
                     o.aumid = window_aumid(h).unwrap_or_default();
                 }
                 let o = o.clone();
@@ -461,22 +460,46 @@ pub fn likely_game_path(exe: &str) -> bool {
     .any(|root| exe.contains(root))
 }
 
-/// Windows keeps a list of the games it has seen, for its Game Bar and Game Mode. It knows those that come from no shop
-/// and those that fill the screen with an ordinary window. `exe` is a full path in small letters.
+const GAME_CACHE_TTL: Duration = Duration::from_secs(60);
+const GAME_MISS_TTL: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+struct GameCache {
+    paths: std::collections::HashSet<String>,
+    loaded: Option<Instant>,
+    last_miss_refresh: Option<Instant>,
+}
+
+fn should_refresh(hit: bool, loaded: Option<Instant>, last_miss: Option<Instant>, now: Instant) -> bool {
+    let stale = loaded.is_none_or(|t| now.saturating_duration_since(t) >= GAME_CACHE_TTL);
+    if stale {
+        return true;
+    }
+    !hit && last_miss.is_none_or(|t| now.saturating_duration_since(t) >= GAME_MISS_TTL)
+}
+
 pub fn listed_game(exe: &str) -> bool {
     const LIST: &str = r"System\GameConfigStore\Children";
-    /// A game started for the first time may join the list a moment later, so a no is asked about again.
-    const AGAIN: Duration = Duration::from_secs(5);
-    thread_local!(static LAST: RefCell<(String, bool, Option<Instant>)> = const { RefCell::new((String::new(), false, None)) });
+    thread_local!(static CACHE: RefCell<GameCache> = RefCell::new(GameCache::default()));
     if exe.is_empty() {
         return false;
     }
-    LAST.with_borrow_mut(|last| {
-        if last.0 != exe || !last.1 && last.2.is_none_or(|t| t.elapsed() > AGAIN) {
-            let yes = reg_keys(HKEY_CURRENT_USER, LIST).iter().any(|k| reg_text(HKEY_CURRENT_USER, &format!("{LIST}\\{k}"), "MatchedExeFullPath").is_some_and(|p| p.to_lowercase() == exe));
-            *last = (exe.into(), yes, Some(Instant::now()));
+    CACHE.with_borrow_mut(|cache| {
+        let now = Instant::now();
+        let hit = cache.paths.contains(exe);
+        if should_refresh(hit, cache.loaded, cache.last_miss_refresh, now) {
+            cache.paths = reg_keys(HKEY_CURRENT_USER, LIST)
+                .into_iter()
+                .filter_map(|k| reg_text(HKEY_CURRENT_USER, &format!("{LIST}\\{k}"), "MatchedExeFullPath").map(|p| p.to_lowercase()))
+                .collect();
+            cache.loaded = Some(now);
+            let now_hit = cache.paths.contains(exe);
+            if !now_hit {
+                cache.last_miss_refresh = Some(now);
+            }
+            return now_hit;
         }
-        last.1
+        hit
     })
 }
 
@@ -613,6 +636,16 @@ mod tests {
     fn a_program_windows_never_saw_as_a_game_is_not_listed() {
         assert!(!listed_game(""));
         assert!(!listed_game(r"c:\windows\explorer.exe"));
+    }
+    #[test]
+    fn game_cache_refresh_throttles_misses_and_expires_snapshot() {
+        let base = Instant::now();
+        assert!(should_refresh(false, None, None, base));
+        assert!(should_refresh(true, None, None, base));
+        assert!(!should_refresh(true, Some(base), None, base + Duration::from_secs(30)));
+        assert!(should_refresh(true, Some(base), None, base + Duration::from_secs(60)));
+        assert!(!should_refresh(false, Some(base), Some(base), base + Duration::from_secs(4)));
+        assert!(should_refresh(false, Some(base), Some(base), base + Duration::from_secs(5)));
     }
     #[test]
     fn common_game_library_paths_are_recognised_without_registry_data() {

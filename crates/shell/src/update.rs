@@ -46,8 +46,32 @@ pub fn clean() {
 /// GitHub shows a private repository only to those who have signed in, and `gh` has, if it is there.
 /// Smooth itself never sees a password or a token.
 fn gh(args: &[&str]) -> Option<Vec<u8>> {
-    let out = Command::new("gh").arg("api").args(args).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
-    out.status.success().then_some(out.stdout)
+    use std::io::Read;
+    let mut child = Command::new("gh")
+        .arg("api")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .spawn()
+        .ok()?;
+    let stdout = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let res = stdout.take(LARGEST).read_to_end(&mut buf).map(|_| buf);
+        let _ = tx.send(res);
+    });
+    match wait(&mut child, Duration::from_secs(15)) {
+        Some(true) => rx.recv_timeout(Duration::from_secs(1)).ok()?.ok(),
+        Some(false) => None,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            None
+        }
+    }
 }
 
 pub fn look(link: &Link) {

@@ -165,17 +165,26 @@ fn dib(b: &[u8]) -> Option<Pixels> {
         } else {
             h.biClrUsed.min(256)
         };
-        let masks = if h.biCompression == BI_BITFIELDS.0 && h.biSize == 40 { 12 } else { 0 };
-        let start = h.biSize as usize + masks + colors as usize * 4;
-        let stride = (w as usize * h.biBitCount as usize).div_ceil(32) * 4;
-        if b.len() < start + stride * rows as usize {
+        let masks = if h.biCompression == BI_BITFIELDS.0 && h.biSize == 40 { 12usize } else { 0usize };
+        let color_bytes = (colors as usize).checked_mul(4)?;
+        let start = (h.biSize as usize).checked_add(masks)?.checked_add(color_bytes)?;
+        let row_bits = (w as usize).checked_mul(h.biBitCount as usize)?;
+        let stride = row_bits.div_ceil(32).checked_mul(4)?;
+        let needed = stride.checked_mul(rows as usize)?.checked_add(start)?;
+        if b.len() < needed {
             return None;
         }
         let dc = GetDC(None);
         let bmp = CreateDIBitmap(dc, Some(&h), CBM_INIT as u32, Some(b.as_ptr().add(start) as _), Some(b.as_ptr() as *const BITMAPINFO), DIB_RGB_COLORS);
-        ReleaseDC(None, dc);
-        let mut p = crate::image::from_hbitmap(bmp)?;
+        if !dc.is_invalid() {
+            ReleaseDC(None, dc);
+        }
+        if bmp.is_invalid() {
+            return None;
+        }
+        let out = crate::image::from_hbitmap(bmp);
         let _ = DeleteObject(bmp.into());
+        let mut p = out?;
         p.bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|q| q[3] = 255);
         Some(p)
     }
@@ -199,11 +208,16 @@ fn put(format: u32, data: &[u8]) -> bool {
         let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, data.len()) else { return false };
         let p = GlobalLock(g) as *mut u8;
         if p.is_null() {
+            let _ = GlobalFree(Some(g));
             return false;
         }
         std::ptr::copy_nonoverlapping(data.as_ptr(), p, data.len());
         let _ = GlobalUnlock(g);
-        SetClipboardData(format, Some(HANDLE(g.0))).is_ok()
+        let ok = SetClipboardData(format, Some(HANDLE(g.0))).is_ok();
+        if !ok {
+            let _ = GlobalFree(Some(g));
+        }
+        ok
     }
 }
 pub fn write(owner: isize, c: &Clip) -> bool {
@@ -242,5 +256,18 @@ mod tests {
         let want = [[255, 255, 255, 255], [127, 127, 255, 255], [255, 0, 0, 255]];
         assert_eq!((back.w, back.h), (3, 2));
         assert_eq!(back.bgra, want.into_iter().chain([[0, 0, 0, 255]; 3]).flatten().collect::<Vec<u8>>());
+    }
+
+    #[test]
+    fn dib_rejects_malformed_and_overflowing_headers() {
+        assert!(dib(&[]).is_none());
+        assert!(dib(&[0; 39]).is_none());
+        let header_bytes = |h: BITMAPINFOHEADER| unsafe { std::slice::from_raw_parts(&h as *const _ as *const u8, size_of::<BITMAPINFOHEADER>()).to_vec() };
+        let oversized = BITMAPINFOHEADER { biSize: u32::MAX, biWidth: 1, biHeight: 1, biPlanes: 1, biBitCount: 32, ..Default::default() };
+        assert!(dib(&header_bytes(oversized)).is_none());
+        let huge = BITMAPINFOHEADER { biSize: 40, biWidth: 20_000, biHeight: 20_000, biPlanes: 1, biBitCount: 32, ..Default::default() };
+        assert!(dib(&header_bytes(huge)).is_none());
+        let bad_bpp = BITMAPINFOHEADER { biSize: 40, biWidth: 1, biHeight: 1, biPlanes: 1, biBitCount: 1, ..Default::default() };
+        assert!(dib(&header_bytes(bad_bpp)).is_none());
     }
 }

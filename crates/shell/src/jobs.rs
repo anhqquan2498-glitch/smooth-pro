@@ -436,12 +436,15 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, request: u64) {
 /// A page, asked for at most every five minutes.
 fn fetched(url: &str) -> String {
     static KEPT: Mutex<Vec<(String, Instant, String)>> = Mutex::new(vec![]);
-    let mut kept = KEPT.lock().unwrap();
-    if let Some(k) = kept.iter().find(|k| k.0 == url && k.1.elapsed().as_secs() < 290) {
-        return k.2.clone();
+    {
+        let kept = KEPT.lock().unwrap();
+        if let Some(k) = kept.iter().find(|k| k.0 == url && k.1.elapsed().as_secs() < 290) {
+            return k.2.clone();
+        }
     }
     let text = os::web::get(url).unwrap_or_default();
-    kept.retain(|k| k.0 != url);
+    let mut kept = KEPT.lock().unwrap();
+    kept.retain(|k| k.1.elapsed().as_secs() < 290 && k.0 != url);
     kept.push((url.into(), Instant::now(), text.clone()));
     text
 }
