@@ -78,13 +78,14 @@ pub fn draw(ui: &mut Ui, p: Page) {
     head.cut_right(4.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::HIDE, tr("Minimize to taskbar"), Act::SettingsMinimize).tip = Some(tr("Minimize to taskbar").into());
     head.cut_right(4.0);
-    let pin_tip = if ui.st.settings_pinned { tr("Unpin window") } else { tr("Keep window on top") };
+    let pinned = ui.st.settings_pinned;
+    let pin_tip = if pinned { tr("Unpin window") } else { tr("Keep window on top") };
     let pin_rect = head.cut_right(34.0).center(32.0, 32.0);
-    if ui.st.settings_pinned {
+    if pinned {
         ui.p.fill(pin_rect, 10.0, c.accent.alpha(0.22));
     }
-    let pin_spot = ui.icon_button(pin_rect, if ui.st.settings_pinned { g::UNPIN } else { g::PIN }, pin_tip, Act::SettingsTogglePin);
-    pin_spot.role = Role::Toggle(ui.st.settings_pinned);
+    let pin_spot = ui.icon_button(pin_rect, if pinned { g::UNPIN } else { g::PIN }, pin_tip, Act::SettingsTogglePin);
+    pin_spot.role = Role::Toggle(pinned);
     pin_spot.tip = Some(pin_tip.into());
     head.cut_right(6.0);
     let e = &ui.st.editor;

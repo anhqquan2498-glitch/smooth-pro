@@ -204,7 +204,7 @@ pub struct App {
     pub soft: bool,
     /// Whose keyboard it was before a panel took it.
     before: isize,
-    active: bool,
+    pub active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
     // The world outside.
