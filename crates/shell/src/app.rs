@@ -179,7 +179,7 @@ pub struct App {
     limits_request: u64,
     claude_request: u64,
     file_accounts: Vec<usage::Plan>,
-    google_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub google_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
@@ -1254,10 +1254,10 @@ impl App {
                     }
                     Err(e) => {
                         st.own.push(fallback);
+                        st.google.error = e.clone();
                         self.unsaved.own = true;
                         self.after(Tick::Save, 500);
-                        st.google.error = e;
-                        self.say(tr("Saved locally"), &self.st.google.error.clone());
+                        self.say(tr("Saved locally"), &e);
                     }
                 }
                 self.dirty |= topic::AGENDA | topic::VIEW;

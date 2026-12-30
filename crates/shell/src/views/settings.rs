@@ -823,7 +823,11 @@ fn rows(l: &mut List, p: Page) {
                 l.pick(
                     tr("Sync interval"),
                     "",
-                    picks!(cfg.feeds.google_calendar.sync_minutes, feeds.google_calendar.sync_minutes; tr("5 min") => 5u16, tr("15 min") => 15u16, tr("30 min") => 30u16),
+                    &[
+                        (tr("5 min"), cfg.feeds.google_calendar.sync_minutes == 5, Rc::new(|c: &mut Config| c.feeds.google_calendar.sync_minutes = 5) as Change),
+                        (tr("15 min"), cfg.feeds.google_calendar.sync_minutes == 15, Rc::new(|c: &mut Config| c.feeds.google_calendar.sync_minutes = 15) as Change),
+                        (tr("30 min"), cfg.feeds.google_calendar.sync_minutes == 30, Rc::new(|c: &mut Config| c.feeds.google_calendar.sync_minutes = 30) as Change),
+                    ],
                 );
                 l.button(tr("Google account"), "", tr("Disconnect"), Act::GoogleDisconnect);
             } else {
