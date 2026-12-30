@@ -352,6 +352,9 @@ pub(super) fn calendar(ui: &mut Ui, mut a: Rect, full: bool) {
     let step = |n: i64| Act::Day(if full { st.day.add_months(n as i32) } else { st.day.add(n * 7) });
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Later"), step(1));
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::LEFT, tr("Earlier"), step(-1));
+    if !st.cfg.feeds.calendars.is_empty() || st.google.status.connected {
+        ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::REFRESH, tr("Sync calendars"), Act::SyncCalendars).tip = Some(tr("Sync calendars").into());
+    }
     if st.day != today {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
@@ -397,25 +400,33 @@ pub(super) fn calendar(ui: &mut Ui, mut a: Rect, full: bool) {
     if list.is_empty() {
         ui.text(tr("Nothing planned"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.dim);
     }
-    for (i, (start, end, title, place, own)) in list.iter().take(4).enumerate() {
+    for (i, item) in list.iter().take(4).enumerate() {
         let mut r = a.cut_top(40.0).inset(0.0, 2.0);
         ui.p.fill(r, 11.0, c.card);
-        let all_day = end - start >= 86400 || minutes(*start) == 0 && (own.is_some() || end > start && minutes(*end) == 0);
-        let past = if all_day { st.day < today } else { *end.max(start) < st.now };
+        let all_day = item.all_day || item.end - item.start >= 86400 || minutes(item.start) == 0 && (item.own.is_some() || item.end > item.start && minutes(item.end) == 0);
+        let past = if all_day { st.day < today } else { item.end.max(item.start) < st.now };
         ui.p.fill(rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { c.accent });
+        let row_full = r;
         r.cut_left(18.0);
-        let when = if all_day { tr("All day").to_string() } else { clock(minutes(*start), st.h24()) };
+        let when = if all_day { tr("All day").to_string() } else { clock(minutes(item.start), st.h24()) };
         ui.text(&when, r.cut_left(62.0), 12.5, 600, c.dim);
-        if let Some(k) = own {
-            ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::EventDelete(*k));
+        let has_delete = item.own.is_some() || item.google_id.is_some();
+        if let Some(k) = item.own {
+            ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::EventDelete(k));
+        } else if let Some(id) = &item.google_id {
+            ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::GoogleEventDelete(id.clone()));
         }
         if i == 3 && list.len() > 4 {
             ui.right(&format!("+{}", list.len() - 4), r.cut_right(34.0).inset(6.0, 0.0), 12.0, 600, c.dim);
         }
-        let w = ui.p.measure(title, 13.0, 400).min(r.w);
-        ui.text(title, r, 13.0, 400, if past { c.dim } else { c.text });
-        if !place.is_empty() && r.w - w > 60.0 {
-            ui.text(place, rect(r.x + w + 10.0, r.y, r.w - w - 18.0, r.h), 12.0, 400, c.faint);
+        if let Some(url) = &item.link {
+            let click_w = row_full.w - if has_delete { 34.0 } else { 0.0 };
+            ui.spot(rect(row_full.x, row_full.y, click_w, row_full.h), &item.title, 11.0, Act::Url(url.clone())).tip = Some(tr("Open in Google Calendar").into());
+        }
+        let w = ui.p.measure(&item.title, 13.0, 400).min(r.w);
+        ui.text(&item.title, r, 13.0, 400, if past { c.dim } else { c.text });
+        if !item.place.is_empty() && r.w - w > 60.0 {
+            ui.text(&item.place, rect(r.x + w + 10.0, r.y, r.w - w - 18.0, r.h), 12.0, 400, c.faint);
         }
     }
     a.cut_top(8.0);

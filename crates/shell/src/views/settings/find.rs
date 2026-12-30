@@ -95,6 +95,7 @@ fn results(query: &str) -> Vec<(Page, &'static str, Option<Island>)> {
         (Privacy, "Auto-delete after", "clipboard tu xoa ngay prune days"),
         (Privacy, "History limit", "clipboard gioi han lich su max items"),
         (Privacy, "Skip copied images", "clipboard bo qua anh image"),
+        (Feeds, "Google Calendar", "google calendar lich dong bo oauth sync"),
     ] {
         add(p, name, keywords, None);
     }

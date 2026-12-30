@@ -786,6 +786,64 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             l.pick(tr("Units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
+            l.section(tr("Google Calendar"));
+            if st.google.status.connected {
+                let account = if st.google.status.account.is_empty() { tr("Google Calendar") } else { &st.google.status.account };
+                let sub = if st.google.syncing {
+                    tr("Syncing…").to_string()
+                } else if !st.google.error.is_empty() {
+                    st.google.error.clone()
+                } else if let Some(t) = st.google.last_sync {
+                    format!("{} {}", tr("Synced at"), st.clock(minutes(t)))
+                } else {
+                    tr("Two-way sync for events").to_string()
+                };
+                l.button(account, &sub, tr("Sync now"), Act::SyncCalendars);
+                l.toggle(
+                    tr("Sync events with Google Calendar"),
+                    tr("New events added in Smooth are saved to Google Calendar"),
+                    cfg.feeds.google_calendar.enabled,
+                    |c| c.feeds.google_calendar.enabled ^= true,
+                );
+                if st.google.calendars.len() > 1 {
+                    let choices: Vec<(String, bool, Change)> = st
+                        .google
+                        .calendars
+                        .iter()
+                        .take(4)
+                        .map(|cal| {
+                            let id = cal.id.clone();
+                            let active = cfg.feeds.google_calendar.calendar_id == cal.id || (cal.primary && cfg.feeds.google_calendar.calendar_id == "primary");
+                            (cal.summary.clone(), active, Rc::new(move |c: &mut Config| c.feeds.google_calendar.calendar_id = id.clone()) as Change)
+                        })
+                        .collect();
+                    let refs: Vec<(&str, bool, Change)> = choices.iter().map(|(s, on, f)| (s.as_str(), *on, f.clone())).collect();
+                    l.pick(tr("Calendar"), "", &refs);
+                }
+                l.pick(
+                    tr("Sync interval"),
+                    "",
+                    picks!(cfg.feeds.google_calendar.sync_minutes, feeds.google_calendar.sync_minutes; tr("5 min") => 5u16, tr("15 min") => 15u16, tr("30 min") => 30u16),
+                );
+                l.button(tr("Google account"), "", tr("Disconnect"), Act::GoogleDisconnect);
+            } else {
+                let creds_sub = if st.google.status.has_creds {
+                    tr("Credentials saved locally with Windows DPAPI")
+                } else {
+                    tr("Download Desktop OAuth JSON from Google Cloud Console")
+                };
+                l.button(tr("OAuth credentials"), creds_sub, tr("Import JSON"), Act::GoogleImportCreds);
+                l.field(tr("Client ID"), tr("Or paste the downloaded OAuth JSON here"), Field::GoogleClientId, "….apps.googleusercontent.com");
+                l.field(tr("Client Secret"), tr("Encrypted locally with Windows DPAPI"), Field::GoogleClientSecret, "GOCSPX-…");
+                if st.google.connecting {
+                    l.button(tr("Connecting to Google…"), tr("Finish sign-in in your browser"), tr("Cancel"), Act::GoogleCancel);
+                } else if st.google.status.has_creds {
+                    let sub = if st.google.error.is_empty() { tr("Two-way sync for events") } else { &st.google.error };
+                    l.button(tr("Google Calendar"), sub, tr("Connect"), Act::GoogleConnect);
+                } else {
+                    l.note(tr("Create a Desktop OAuth client in Google Cloud Console with Calendar API enabled, then import the JSON or paste Client ID and Secret."));
+                }
+            }
             l.section(tr("Calendars"));
             for (i, u) in cfg.feeds.calendars.iter().enumerate() {
                 l.button(
