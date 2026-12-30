@@ -315,6 +315,7 @@ impl App {
                     self.open(What::Settings(self.st.settings_page.unwrap_or(Page::General)), Some(at.monitor), None);
                 }
             }
+            Act::SettingsClose => self.close_settings(true),
             Act::GoogleConnect => {
                 if let Some(prev) = self.google_cancel.take() {
                     prev.store(true, std::sync::atomic::Ordering::Relaxed);

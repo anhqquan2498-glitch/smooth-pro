@@ -895,7 +895,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.p.icon(g::SETTINGS, icon_r, (icon * 0.58).max(14.0), if on { c.accent } else { c.text });
             let s = ui.spot(box_r, tr("Smooth Settings"), 11.0, Act::SettingsRestore);
             s.tip = Some(tr("Smooth Settings").into());
-            s.alt = Act::Close;
+            s.alt = Act::SettingsClose;
             let cfg = &st.cfg.bar.buttons;
             if cfg.indicator != Indicator::Off {
                 let width = if cfg.indicator == Indicator::Dot {

@@ -599,7 +599,7 @@ impl Overlay {
             self.thumbs.clear();
             self.thumbs_at = None;
         } else {
-            self.thumbs_at = Some(Instant::now() + if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover() });
+            self.thumbs_at.get_or_insert_with(|| Instant::now() + if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover() });
         }
     }
     fn wanted_pictures(&self) -> Vec<(isize, Rect)> {

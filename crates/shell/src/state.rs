@@ -261,6 +261,7 @@ pub enum Act {
     SettingsMinimize,
     SettingsTogglePin,
     SettingsRestore,
+    SettingsClose,
     Field(Field),
     Submit(Field),
     Slide(Slide),

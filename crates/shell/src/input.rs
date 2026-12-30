@@ -1202,6 +1202,7 @@ impl App {
                         self.forget_password();
                         self.dirty |= topic::VIEW;
                     }
+                    _ if matches!(self.panel(), Some(What::Settings(_))) => self.close_settings(true),
                     _ => self.close(true),
                 }
                 return;

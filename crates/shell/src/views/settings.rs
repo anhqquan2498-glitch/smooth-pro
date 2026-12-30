@@ -74,7 +74,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     ui.p.fill(rect(a.x, a.y + 16.0, 1.0, a.h - 32.0), 0.0, c.line);
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
-    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::SettingsClose);
     head.cut_right(4.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::HIDE, tr("Minimize to taskbar"), Act::SettingsMinimize).tip = Some(tr("Minimize to taskbar").into());
     head.cut_right(4.0);

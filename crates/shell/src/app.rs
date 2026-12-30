@@ -2137,16 +2137,19 @@ impl App {
     }
     pub fn minimize_settings(&mut self) {
         if matches!(self.panel(), Some(What::Settings(_))) {
-            self.commit_field();
-            self.close_keeping_settings(false);
+            self.close(false);
         }
     }
-    pub fn close(&mut self, back: bool) {
+    pub fn close_settings(&mut self, back: bool) {
         self.st.settings_page = None;
         self.st.settings_open = false;
-        self.close_keeping_settings(back);
+        self.dirty |= topic::VIEW;
+        self.close(back);
     }
-    fn close_keeping_settings(&mut self, back: bool) {
+    pub fn close(&mut self, back: bool) {
+        if matches!(self.panel(), Some(What::Settings(_))) {
+            self.commit_field();
+        }
         self.st.settings_open = false;
         self.st.arranging = None;
         self.clear_tray_menu();
