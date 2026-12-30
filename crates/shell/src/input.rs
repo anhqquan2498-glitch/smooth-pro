@@ -526,6 +526,9 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
+        if slot == Slot::Sheet && !self.active && !self.run.hands_off && matches!(self.panel(), Some(What::Settings(_))) {
+            win::focus(h);
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {

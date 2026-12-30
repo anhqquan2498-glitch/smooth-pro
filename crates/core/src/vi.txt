@@ -1017,3 +1017,7 @@ Could not delete event = Không thể xóa sự kiện
 5 min = 5 phút
 15 min = 15 phút
 30 min = 30 phút
+Minimize to taskbar = Thu nhỏ xuống taskbar
+Keep window on top = Ghim cửa sổ luôn hiện
+Unpin window = Bỏ ghim cửa sổ
+Smooth Settings = Cài đặt Smooth

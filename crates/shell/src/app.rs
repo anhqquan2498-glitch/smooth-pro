@@ -180,6 +180,7 @@ pub struct App {
     claude_request: u64,
     file_accounts: Vec<usage::Plan>,
     pub google_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub dialog_open: bool,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
@@ -305,6 +306,7 @@ impl App {
             claude_request: 0,
             file_accounts: Vec::new(),
             google_cancel: None,
+            dialog_open: false,
             agents_at: None,
             hover: None,
             pointer: None,
@@ -813,9 +815,17 @@ impl App {
                     self.tray_foreground(false);
                     return;
                 }
-                // Clicking anywhere else closes what is open.
-                if !on && !self.soft && self.shown.panel.is_some() && !matches!(self.panel(), Some(What::Switcher | What::Welcome(_))) {
-                    self.close(false);
+                if !on && !self.soft && self.shown.panel.is_some() {
+                    if matches!(self.panel(), Some(What::Settings(_))) {
+                        self.commit_field();
+                        self.set_field(None);
+                        self.close_menu();
+                        if !self.st.settings_pinned && !self.dialog_open {
+                            self.minimize_settings();
+                        }
+                    } else if !matches!(self.panel(), Some(What::Switcher | What::Welcome(_))) {
+                        self.close(false);
+                    }
                 } else if !on {
                     self.close_menu();
                 }
@@ -875,7 +885,7 @@ impl App {
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Shortcut(key) => self.shortcut(key),
-            Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
+            Ev::Call(Call::Show) => self.open(What::Settings(self.st.settings_page.unwrap_or(Page::General)), None, None),
             Ev::ClaudeChanged => self.after(Tick::Claude, 150),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
@@ -1192,20 +1202,30 @@ impl App {
                 self.dirty |= topic::AGENDA;
             }
             Msg::GoogleCredsImported(res) => {
-                match res {
-                    Ok(status) => {
-                        st.google.status = status;
-                        st.google.error.clear();
-                        st.drafts.insert(Field::GoogleClientId, TextBox::new(&st.google.status.client_id));
-                        st.drafts.remove(&Field::GoogleClientSecret);
-                        self.say(tr("OAuth credentials imported"), tr("Click Connect to sign in"));
+                self.dialog_open = false;
+                if let Some(res) = res {
+                    match res {
+                        Ok(status) => {
+                            st.google.status = status;
+                            st.google.error.clear();
+                            st.drafts.insert(Field::GoogleClientId, TextBox::new(&st.google.status.client_id));
+                            st.drafts.remove(&Field::GoogleClientSecret);
+                            self.say(tr("OAuth credentials imported"), tr("Click Connect to sign in"));
+                        }
+                        Err(e) => {
+                            st.google.error = e.clone();
+                            self.say(tr("Import failed"), &e);
+                        }
                     }
-                    Err(e) => {
-                        st.google.error = e.clone();
-                        self.say(tr("Import failed"), &e);
+                    if self.st.settings_page.is_some() && !self.st.settings_open {
+                        self.open(What::Settings(Page::Feeds), None, None);
+                    } else if self.st.settings_open && !self.run.hands_off {
+                        if let Some(h) = self.screen(self.st.monitor).map(|s| s.input) {
+                            win::focus(h);
+                        }
                     }
+                    self.dirty |= topic::VIEW;
                 }
-                self.dirty |= topic::VIEW;
             }
             Msg::GoogleConnected(res) => {
                 st.google.connecting = false;
@@ -1217,6 +1237,9 @@ impl App {
                         st.google.error.clear();
                         self.later(Tick::GoogleCalendar, 0);
                         self.say(tr("Google Calendar connected"), &self.st.google.status.account.clone());
+                        if self.st.settings_page.is_some() && !self.st.settings_open {
+                            self.open(What::Settings(Page::Feeds), None, None);
+                        }
                     }
                     Err(e) => {
                         st.google.error = e;
@@ -1983,6 +2006,12 @@ impl App {
         }
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
+        if let What::Settings(page) = what {
+            self.st.settings_page = Some(page);
+            self.st.settings_open = true;
+        } else {
+            self.st.settings_open = false;
+        }
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
         self.shown.tip = None;
@@ -2106,8 +2135,19 @@ impl App {
             _ => {}
         }
     }
-    /// Close what is open. `back`: return the keyboard to whoever had it.
+    pub fn minimize_settings(&mut self) {
+        if matches!(self.panel(), Some(What::Settings(_))) {
+            self.commit_field();
+            self.close_keeping_settings(false);
+        }
+    }
     pub fn close(&mut self, back: bool) {
+        self.st.settings_page = None;
+        self.st.settings_open = false;
+        self.close_keeping_settings(back);
+    }
+    fn close_keeping_settings(&mut self, back: bool) {
+        self.st.settings_open = false;
         self.st.arranging = None;
         self.clear_tray_menu();
         self.close_menu();

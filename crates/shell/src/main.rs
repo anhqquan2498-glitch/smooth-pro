@@ -116,7 +116,14 @@ fn run(trial: bool, startup: bool, log: bool) {
         if startup {
             return;
         }
-        // The other copy may be about to end. Then this one takes its place.
+        let current = std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned());
+        let other_exe = win::owner_pid().and_then(util::process_path).zip(current).is_some_and(|(running, mine)| !running.eq_ignore_ascii_case(&mine));
+        if other_exe {
+            if let Some(pid) = win::call(win::Call::Quit) {
+                let _ = guard::ended(pid, Duration::from_secs(5));
+                continue;
+            }
+        }
         match win::call(win::Call::Show) {
             Some(pid) if !guard::ended(pid, Duration::from_millis(1500)) => return,
             _ if since.elapsed() > Duration::from_secs(5) => return,

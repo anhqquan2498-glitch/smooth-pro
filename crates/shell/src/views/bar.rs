@@ -886,6 +886,31 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             }
         });
     }
+    if st.settings_in_bar() {
+        f.add(bar.app_slot(), |ui, r| {
+            let on = st.settings_open;
+            let box_r = r.center(r.w - 2.0, r.h - 4.0);
+            let icon_r = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
+            ui.p.fill(icon_r, 8.0, if on { c.accent.alpha(0.22) } else { c.track });
+            ui.p.icon(g::SETTINGS, icon_r, (icon * 0.58).max(14.0), if on { c.accent } else { c.text });
+            let s = ui.spot(box_r, tr("Smooth Settings"), 11.0, Act::SettingsRestore);
+            s.tip = Some(tr("Smooth Settings").into());
+            s.alt = Act::Close;
+            let cfg = &st.cfg.bar.buttons;
+            if cfg.indicator != Indicator::Off {
+                let width = if cfg.indicator == Indicator::Dot {
+                    if on { 6.0 } else { 4.0 }
+                } else if on {
+                    cfg.indicator_width as f32
+                } else {
+                    4.0
+                };
+                let height = if cfg.indicator == Indicator::Dot { width } else { cfg.indicator_height as f32 };
+                let dot = rect(r.cx() - width / 2.0, r.bottom() - height - cfg.indicator_gap as f32, width, height);
+                ui.p.fill(dot, height / 2.0, if on { c.accent } else { c.faint });
+            }
+        });
+    }
     if n < tasks.len() || ctx.extra != 0 {
         f.add(bar.app_slot(), |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));

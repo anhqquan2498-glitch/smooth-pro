@@ -75,6 +75,18 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    head.cut_right(4.0);
+    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::HIDE, tr("Minimize to taskbar"), Act::SettingsMinimize).tip = Some(tr("Minimize to taskbar").into());
+    head.cut_right(4.0);
+    let pin_tip = if ui.st.settings_pinned { tr("Unpin window") } else { tr("Keep window on top") };
+    let pin_rect = head.cut_right(34.0).center(32.0, 32.0);
+    if ui.st.settings_pinned {
+        ui.p.fill(pin_rect, 10.0, c.accent.alpha(0.22));
+    }
+    let pin_spot = ui.icon_button(pin_rect, if ui.st.settings_pinned { g::UNPIN } else { g::PIN }, pin_tip, Act::SettingsTogglePin);
+    pin_spot.role = Role::Toggle(ui.st.settings_pinned);
+    pin_spot.tip = Some(pin_tip.into());
+    head.cut_right(6.0);
     let e = &ui.st.editor;
     let mut action = |label: &str, kind, cmd: Command| {
         let width = ui.p.measure(label, 12.5, 600) + 26.0;

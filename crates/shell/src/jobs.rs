@@ -53,7 +53,7 @@ pub enum Msg {
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
-    GoogleCredsImported(Result<os::gcal::Status, String>),
+    GoogleCredsImported(Option<Result<os::gcal::Status, String>>),
     GoogleConnected(Result<(os::gcal::Status, Vec<smooth_core::gcal::CalendarInfo>), String>),
     GoogleSynced(Result<(Vec<Event>, Vec<smooth_core::gcal::CalendarInfo>), String>),
     GoogleCreated {
@@ -381,8 +381,8 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
 pub fn google_import(link: &Link) {
     let link = link.clone();
     thread("gcal-import", move || {
-        let Some(path) = crate::pick::json_file() else { return };
-        link.send(Msg::GoogleCredsImported(os::gcal::import_creds_file(&path)));
+        let res = crate::pick::json_file().map(|path| os::gcal::import_creds_file(&path));
+        link.send(Msg::GoogleCredsImported(res));
     });
 }
 pub fn google_connect(link: &Link, cancel: Arc<AtomicBool>) {

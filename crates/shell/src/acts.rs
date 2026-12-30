@@ -300,7 +300,20 @@ impl App {
                 }
             }
             Act::GoogleImportCreds => {
+                self.dialog_open = true;
                 jobs::google_import(&self.link);
+            }
+            Act::SettingsMinimize => self.minimize_settings(),
+            Act::SettingsTogglePin => {
+                self.st.settings_pinned ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::SettingsRestore => {
+                if matches!(self.panel(), Some(What::Settings(_))) {
+                    self.minimize_settings();
+                } else {
+                    self.open(What::Settings(self.st.settings_page.unwrap_or(Page::General)), Some(at.monitor), None);
+                }
             }
             Act::GoogleConnect => {
                 if let Some(prev) = self.google_cancel.take() {

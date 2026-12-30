@@ -498,6 +498,14 @@ pub fn claude_changed() {
         }
     }
 }
+pub fn owner_pid() -> Option<u32> {
+    unsafe {
+        let h = FindWindowW(HOST, &home()).ok()?;
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        (pid != 0).then_some(pid)
+    }
+}
 /// Send a request to the instance that is already running.
 pub fn call(c: Call) -> Option<u32> {
     unsafe {

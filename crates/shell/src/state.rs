@@ -258,6 +258,9 @@ pub enum Act {
     GoogleConnect,
     GoogleCancel,
     GoogleDisconnect,
+    SettingsMinimize,
+    SettingsTogglePin,
+    SettingsRestore,
     Field(Field),
     Submit(Field),
     Slide(Slide),
@@ -549,6 +552,9 @@ pub struct State {
     /// The main one of the screens with a bar.
     pub main: isize,
     pub autostart: bool,
+    pub settings_page: Option<Page>,
+    pub settings_open: bool,
+    pub settings_pinned: bool,
 }
 
 impl State {
@@ -651,6 +657,9 @@ impl State {
             monitor: 0,
             main: 0,
             autostart: false,
+            settings_page: None,
+            settings_open: false,
+            settings_pinned: false,
         }
     }
     pub fn tray_icons(&self, width: f32) -> smooth_core::tray::Icons {
@@ -981,6 +990,9 @@ impl State {
         }));
         v.sort_by(|x, y| x.start.cmp(&y.start).then(x.title.cmp(&y.title)));
         v
+    }
+    pub fn settings_in_bar(&self) -> bool {
+        self.settings_page.is_some()
     }
     pub fn unread(&self) -> usize {
         self.notes.len()

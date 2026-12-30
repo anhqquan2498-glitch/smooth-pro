@@ -131,11 +131,12 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     }
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
+    let settings_slot = usize::from(st.settings_in_bar());
     ctx.wrapped = 0;
     let mut second = Vec::new();
     if g.wrap_widgets && g.shape == smooth_core::config::BarShape::Islands {
         let available = ctx.w - 2.0 * margin;
-        let slots = n + usize::from(ctx.extra != 0);
+        let slots = n + settings_slot + usize::from(ctx.extra != 0);
         let required = items.iter().map(|i| i.w + gap).sum::<f32>() - gap + bar.app_pad() + slots as f32 * bar.app_slot();
         if required > available && ctx.h > 3.0 * home + gap + st.margin(ctx.monitor) {
             let mut remaining = available;
@@ -153,8 +154,10 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + gap).sum();
         let (least, room) = (bar.app_pad(), ctx.w - margin * 2.0 - others);
-        ctx.apps = if ctx.extra == 0 { fit_apps(n, bar.app_slot(), least, room) } else { n.min(((room - least) / bar.app_slot()).floor().max(1.0) as usize - 1) };
-        if ctx.apps >= n.min(4) && room >= least + if n > 0 || ctx.extra != 0 { bar.app_slot() } else { 0.0 } {
+        let reserved = settings_slot + usize::from(ctx.extra != 0);
+        let avail_slots = ((room - least) / bar.app_slot()).floor().max(reserved as f32) as usize;
+        ctx.apps = if reserved == 0 { fit_apps(n, bar.app_slot(), least, room) } else { n.min(avail_slots.saturating_sub(reserved)) };
+        if ctx.apps >= n.min(4) && room >= least + if n > 0 || reserved > 0 { bar.app_slot() * (reserved.max(1) as f32) } else { 0.0 } {
             break;
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first.

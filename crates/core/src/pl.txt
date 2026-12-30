@@ -1008,3 +1008,7 @@ Could not delete event = Nie można usunąć wydarzenia
 5 min = 5 min
 15 min = 15 min
 30 min = 30 min
+Minimize to taskbar = Zminimalizuj do paska zadań
+Keep window on top = Przypnij okno na wierzchu
+Unpin window = Odepnij okno
+Smooth Settings = Ustawienia Smooth
