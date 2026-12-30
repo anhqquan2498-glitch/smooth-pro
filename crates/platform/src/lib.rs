@@ -8,6 +8,7 @@ pub mod audio;
 pub mod clipboard;
 pub mod diag;
 pub mod files;
+pub mod gcal;
 pub mod image;
 pub mod keyboard;
 pub mod keys;

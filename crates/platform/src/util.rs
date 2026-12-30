@@ -64,6 +64,22 @@ pub fn local_now() -> i64 {
     to_local(now())
 }
 
+pub fn local_to_utc(local: i64) -> i64 {
+    unsafe {
+        let t = ((local + EPOCH) * 10_000_000) as u64;
+        let ft = FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 };
+        let (mut l, mut s, mut out) = (SYSTEMTIME::default(), SYSTEMTIME::default(), FILETIME::default());
+        if FileTimeToSystemTime(&ft, &mut l).is_err() || TzSpecificLocalTimeToSystemTime(None, &l, &mut s).is_err() || SystemTimeToFileTime(&s, &mut out).is_err() {
+            return local;
+        }
+        ((out.dwHighDateTime as u64) << 32 | out.dwLowDateTime as u64) as i64 / 10_000_000 - EPOCH
+    }
+}
+
+pub fn tz_offset_minutes(local: i64) -> i32 {
+    ((local - local_to_utc(local)) / 60) as i32
+}
+
 /// Use the Windows locale's separators, hour padding and day period on the taskbar.
 pub fn local_time_label(now: i64, seconds: bool) -> Option<String> {
     use windows::Win32::Globalization::{GetTimeFormatEx, TIME_NOSECONDS};
@@ -337,12 +353,46 @@ pub fn process_path(pid: u32) -> Option<String> {
         Some(String::from_utf16_lossy(&b[..n as usize]))
     }
 }
-/// SHA-256 in small hexadecimal letters; empty if Windows cannot say.
 pub fn sha256(b: &[u8]) -> String {
+    match sha256_bytes(b) {
+        Some(sum) => sum.iter().map(|b| format!("{b:02x}")).collect(),
+        None => String::new(),
+    }
+}
+
+pub fn sha256_bytes(b: &[u8]) -> Option<[u8; 32]> {
     use windows::Win32::Security::Cryptography::*;
     let mut sum = [0u8; 32];
-    let ok = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, b, &mut sum) }.is_ok();
-    sum.iter().filter(|_| ok).map(|b| format!("{b:02x}")).collect()
+    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, b, &mut sum) }.is_ok().then_some(sum)
+}
+
+pub fn random_bytes(buf: &mut [u8]) -> bool {
+    use windows::Win32::Security::Cryptography::*;
+    unsafe { BCryptGenRandom(None, buf, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.is_ok()
+}
+
+pub fn protect(plain: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Security::Cryptography::*;
+    let input = CRYPT_INTEGER_BLOB { cbData: u32::try_from(plain.len()).ok()?, pbData: plain.as_ptr() as *mut u8 };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    unsafe { CryptProtectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut output) }.ok()?;
+    let bytes = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) }.to_vec();
+    unsafe {
+        let _ = LocalFree(Some(HLOCAL(output.pbData as _)));
+    }
+    Some(bytes)
+}
+
+pub fn unprotect(cipher: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Security::Cryptography::*;
+    let input = CRYPT_INTEGER_BLOB { cbData: u32::try_from(cipher.len()).ok()?, pbData: cipher.as_ptr() as *mut u8 };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    unsafe { CryptUnprotectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut output) }.ok()?;
+    let bytes = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) }.to_vec();
+    unsafe {
+        let _ = LocalFree(Some(HLOCAL(output.pbData as _)));
+    }
+    Some(bytes)
 }
 pub fn file_stem(path: &str) -> String {
     std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
@@ -439,5 +489,19 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn dpapi_and_time_conversion_round_trip() {
+        let secret = b"smooth-google-calendar-secret-token";
+        let cipher = super::protect(secret).unwrap();
+        assert_ne!(cipher.as_slice(), secret);
+        assert_eq!(super::unprotect(&cipher).as_deref(), Some(secret.as_slice()));
+        let mut buf = [0u8; 32];
+        assert!(super::random_bytes(&mut buf));
+        assert!(buf.iter().any(|&b| b != 0));
+        let utc = 1_798_603_600;
+        let local = super::to_local(utc);
+        assert_eq!(super::local_to_utc(local), utc);
     }
 }
