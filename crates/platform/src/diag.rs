@@ -22,7 +22,16 @@ pub fn enable(path: PathBuf) {
         *slot = Some(path);
     }
     ENABLED.store(true, Ordering::Release);
-    log_line("diag", &format!("enabled pid={} version={}", std::process::id(), env!("CARGO_PKG_VERSION")));
+    log_line(
+        "diag",
+        &format!(
+            "enabled pid={} version={} build={} win11={}",
+            std::process::id(),
+            env!("CARGO_PKG_VERSION"),
+            crate::util::windows_build(),
+            crate::util::win11()
+        ),
+    );
 }
 
 fn stamp() -> String {

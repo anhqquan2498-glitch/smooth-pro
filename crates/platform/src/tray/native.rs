@@ -25,7 +25,6 @@ fn buttons() -> Result<Vec<Button>> {
         let overflow = FindWindowW(w!("TopLevelWindowForOverflowXamlIsland"), None).ok().filter(|h| wins::is_shell(wins::pid(*h)));
         let mut buttons = Vec::new();
         for host in overflow.into_iter().chain(taskbar::explorer_bars().into_iter().take(1)) {
-            // The popup can be collapsed. Its XAML content bridge still exposes the live list.
             let Ok(window) = FindWindowExW(Some(host), None, w!("Windows.UI.Composition.DesktopWindowContentBridge"), None) else { continue };
             if !wins::is_shell(wins::pid(window)) {
                 continue;
@@ -39,6 +38,40 @@ fn buttons() -> Result<Vec<Button>> {
                 }
                 let name = element.CurrentName()?.to_string();
                 buttons.push(Button { window, name, element });
+            }
+        }
+        if buttons.is_empty() {
+            let mut toolbars = Vec::new();
+            if let Ok(overflow_win) = FindWindowW(w!("NotifyIconOverflowWindow"), None) {
+                if let Ok(tb) = FindWindowExW(Some(overflow_win), None, w!("ToolbarWindow32"), None) {
+                    toolbars.push(tb);
+                }
+            }
+            if let Some(bar) = taskbar::explorer_bars().into_iter().next() {
+                if let Ok(notify) = FindWindowExW(Some(bar), None, w!("TrayNotifyWnd"), None) {
+                    if let Ok(pager) = FindWindowExW(Some(notify), None, w!("SysPager"), None) {
+                        if let Ok(tb) = FindWindowExW(Some(pager), None, w!("ToolbarWindow32"), None) {
+                            toolbars.push(tb);
+                        }
+                    } else if let Ok(tb) = FindWindowExW(Some(notify), None, w!("ToolbarWindow32"), None) {
+                        toolbars.push(tb);
+                    }
+                }
+            }
+            let btn_cond = client.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ButtonControlTypeId.0))?;
+            for window in toolbars {
+                if !wins::is_shell(wins::pid(window)) {
+                    continue;
+                }
+                let Ok(root) = client.ElementFromHandle(window) else { continue };
+                let Ok(list) = root.FindAll(TreeScope_Descendants, &btn_cond) else { continue };
+                for n in 0..list.Length()? {
+                    let Ok(element) = list.GetElement(n) else { continue };
+                    let name = element.CurrentName()?.to_string();
+                    if !name.is_empty() {
+                        buttons.push(Button { window, name, element });
+                    }
+                }
             }
         }
         Ok(buttons)
@@ -160,7 +193,10 @@ pub(super) fn activate(name: &str, click: Click) -> Result<()> {
     unsafe {
         match click {
             Click::Right => button.element.cast::<IUIAutomationElement3>()?.ShowContextMenu(),
-            Click::Left => button.element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)?.Invoke(),
+            Click::Left => match button.element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
+                Ok(pattern) => pattern.Invoke(),
+                Err(_) => button.element.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId)?.DoDefaultAction(),
+            },
             // Invoke already requests the default action. UI Automation has no middle click.
             Click::Double | Click::Middle => Ok(()),
         }

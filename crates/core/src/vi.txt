@@ -1021,3 +1021,4 @@ Minimize to taskbar = Thu nhỏ xuống taskbar
 Keep window on top = Ghim cửa sổ luôn hiện
 Unpin window = Bỏ ghim cửa sổ
 Smooth Settings = Cài đặt Smooth
+A shell for Windows 10 and 11 = Giao diện desktop cho Windows 10 và 11

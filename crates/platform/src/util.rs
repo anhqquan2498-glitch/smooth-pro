@@ -139,12 +139,16 @@ pub fn reg_text(root: HKEY, path: &str, name: &str) -> Option<String> {
     let b = reg_bytes(root, path, name)?;
     Some(text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()))
 }
-/// Live host backdrop blur requires Windows 11 (build 22000+).
-pub fn win11() -> bool {
-    static LIVE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        reg_text(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").and_then(|s| s.parse::<u32>().ok()).is_some_and(|b| b >= 22000)
+pub fn windows_build() -> u32 {
+    static BUILD: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
+        reg_text(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber")
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(0)
     });
-    *LIVE
+    *BUILD
+}
+pub fn win11() -> bool {
+    windows_build() >= 22000
 }
 pub fn reg_set_text(root: HKEY, path: &str, name: &str, value: &str) -> Result<()> {
     let v: Vec<u16> = value.encode_utf16().chain([0]).collect();

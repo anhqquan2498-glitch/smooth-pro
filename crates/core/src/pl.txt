@@ -1012,3 +1012,4 @@ Minimize to taskbar = Zminimalizuj do paska zadań
 Keep window on top = Przypnij okno na wierzchu
 Unpin window = Odepnij okno
 Smooth Settings = Ustawienia Smooth
+A shell for Windows 10 and 11 = Powłoka dla Windows 10 i 11

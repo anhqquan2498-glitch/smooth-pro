@@ -56,7 +56,7 @@ fn write_startup(link: &Path, program: &Path) -> Done {
     if let Some(directory) = link.parent() {
         std::fs::create_dir_all(directory).map_err(wrong)?;
     }
-    apps::write_link(link, &program.to_string_lossy(), STARTUP, tr("A shell for Windows 11"))?;
+    apps::write_link(link, &program.to_string_lossy(), STARTUP, tr("A shell for Windows 10 and 11"))?;
     if startup_args(link, program).as_deref() != Some(STARTUP) {
         return Err(wrong(tr("Could not verify the startup shortcut")));
     }
@@ -150,7 +150,7 @@ pub fn install() -> Done {
         std::fs::copy(&from, &to).map_err(wrong)?;
     }
     let path = to.to_string_lossy();
-    apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
+    apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 10 and 11"))?;
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     for (k, v) in [
         ("DisplayName", APP),

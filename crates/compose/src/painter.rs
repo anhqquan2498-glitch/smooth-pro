@@ -36,18 +36,54 @@ pub struct TextStyle {
 
 type Key = (u32, u16, Align, bool, bool);
 
-/// Fonts; the same for every device.
 pub struct Shared {
     dwrite: IDWriteFactory,
+    has_fluent: bool,
     formats: RefCell<HashMap<Key, IDWriteTextFormat>>,
     family: RefCell<(HSTRING, HSTRING)>,
     round: ID2D1StrokeStyle,
-    /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
     widths: RefCell<Widths>,
 }
 
-/// The size of a line of text, by its text, size and weight.
+fn has_family_in(dwrite: &IDWriteFactory, name: &str) -> bool {
+    unsafe {
+        let mut c = None;
+        let (mut i, mut ok) = (0, BOOL(0));
+        dwrite.GetSystemFontCollection(&mut c, false).is_ok()
+            && c.is_some_and(|c: IDWriteFontCollection| c.FindFamilyName(&HSTRING::from(name), &mut i, &mut ok).is_ok())
+            && ok.as_bool()
+    }
+}
+
+fn default_families(dwrite: &IDWriteFactory) -> (HSTRING, HSTRING) {
+    if has_family_in(dwrite, "Segoe UI Variable Text") {
+        ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())
+    } else {
+        ("Segoe UI".into(), "Segoe UI".into())
+    }
+}
+
+pub(crate) fn resolve_icon_glyph(glyph: char, has_fluent: bool) -> char {
+    if has_fluent {
+        return glyph;
+    }
+    match glyph {
+        '\u{EEA0}' => '\u{E950}',
+        '\u{F5B0}' => '\u{E768}',
+        '\u{F8AE}' => '\u{E769}',
+        '\u{F8AD}' => '\u{E893}',
+        '\u{F8AC}' => '\u{E892}',
+        '\u{F3B1}' => '\u{E8AC}',
+        '\u{F384}' => '\u{E871}',
+        '\u{F0E3}' => '\u{E77F}',
+        '\u{F272}' => '\u{E708}',
+        '\u{F08C}' => '\u{E708}',
+        '\u{EF3C}' => '\u{E790}',
+        other => other,
+    }
+}
+
 type Widths = HashMap<(String, u32, u16), (f32, f32)>;
 
 impl Shared {
@@ -57,29 +93,27 @@ impl Shared {
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let tabular = dwrite.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
+            let has_fluent = has_family_in(&dwrite, ICONS);
+            let family = default_families(&dwrite);
             Ok(Self {
                 dwrite,
+                has_fluent,
                 tabular,
                 widths: Default::default(),
                 formats: Default::default(),
-                family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
+                family: RefCell::new(family),
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
             })
         }
     }
-    /// Empty name: the system's own typeface.
     pub fn set_family(&self, name: &str) {
         let sys = name.is_empty() || !self.has_family(name);
-        *self.family.borrow_mut() = if sys { ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()) } else { (name.into(), name.into()) };
+        *self.family.borrow_mut() = if sys { default_families(&self.dwrite) } else { (name.into(), name.into()) };
         self.formats.borrow_mut().clear();
         self.widths.borrow_mut().clear();
     }
     pub fn has_family(&self, name: &str) -> bool {
-        unsafe {
-            let mut c = None;
-            let (mut i, mut ok) = (0, BOOL(0));
-            self.dwrite.GetSystemFontCollection(&mut c, false).is_ok() && c.is_some_and(|c: IDWriteFontCollection| c.FindFamilyName(&HSTRING::from(name), &mut i, &mut ok).is_ok()) && ok.as_bool()
-        }
+        has_family_in(&self.dwrite, name)
     }
     fn format(&self, size: f32, weight: u16, align: Align, wrap: bool, icon: bool) -> Result<IDWriteTextFormat> {
         let key = ((size * 100.0) as u32, weight, align, wrap, icon);
@@ -89,7 +123,7 @@ impl Shared {
         unsafe {
             let fam = self.family.borrow();
             let name = if icon {
-                HSTRING::from(if self.has_family(ICONS) { ICONS } else { ICONS_FALLBACK })
+                HSTRING::from(if self.has_fluent { ICONS } else { ICONS_FALLBACK })
             } else if size >= 18.0 {
                 fam.1.clone()
             } else {
@@ -361,6 +395,7 @@ impl<'a> Painter<'a> {
         let Some(b) = self.brush(col) else { return };
         unsafe {
             let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, true) else { return };
+            let glyph = resolve_icon_glyph(glyph, self.gfx.shared.has_fluent);
             let mut buf = [0u16; 2];
             let grow = a.inset(-size, -size);
             self.dc.DrawText(glyph.encode_utf16(&mut buf), &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
@@ -454,5 +489,19 @@ impl Drop for Painter<'_> {
         while !self.clips.is_empty() {
             self.unclip();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_fallback_maps_win11_glyphs_for_mdl2() {
+        assert_eq!(resolve_icon_glyph('\u{EEA0}', true), '\u{EEA0}');
+        assert_eq!(resolve_icon_glyph('\u{EEA0}', false), '\u{E950}');
+        assert_eq!(resolve_icon_glyph('\u{F5B0}', false), '\u{E768}');
+        assert_eq!(resolve_icon_glyph('\u{F8AE}', false), '\u{E769}');
+        assert_eq!(resolve_icon_glyph('\u{E713}', false), '\u{E713}');
     }
 }
