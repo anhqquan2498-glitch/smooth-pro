@@ -342,7 +342,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         let empty = Default::default();
         let t = self.st.drafts.get(&f).unwrap_or(&empty);
         let on = self.st.field == Some(f);
-        let secret = f == Field::WifiPassword;
+        let secret = matches!(f, Field::WifiPassword | Field::GoogleClientSecret);
         let mask = |s: String| if secret { "•".repeat(s.chars().count()) } else { s };
         let before = mask(t.before(t.caret));
         let after = mask(t.text.chars().skip(t.caret).collect());

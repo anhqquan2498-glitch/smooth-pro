@@ -143,7 +143,8 @@ pub enum Field {
     Town,
     Github,
     Calendar,
-    /// A file or address with limits.
+    GoogleClientId,
+    GoogleClientSecret,
     Limits,
     Name,
     HomeText,
@@ -251,6 +252,12 @@ pub enum Act {
     Day(Date),
     Month,
     EventDelete(usize),
+    GoogleEventDelete(String),
+    SyncCalendars,
+    GoogleImportCreds,
+    GoogleConnect,
+    GoogleCancel,
+    GoogleDisconnect,
     Field(Field),
     Submit(Field),
     Slide(Slide),
@@ -406,6 +413,28 @@ pub enum Pill {
     Idle,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgendaItem {
+    pub start: i64,
+    pub end: i64,
+    pub title: String,
+    pub place: String,
+    pub all_day: bool,
+    pub own: Option<usize>,
+    pub google_id: Option<String>,
+    pub link: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GoogleState {
+    pub status: os::gcal::Status,
+    pub calendars: Vec<smooth_core::gcal::CalendarInfo>,
+    pub connecting: bool,
+    pub syncing: bool,
+    pub last_sync: Option<i64>,
+    pub error: String,
+}
+
 pub struct State {
     pub editor: crate::editor::Editor,
     pub displays: Vec<crate::context::DisplayInfo>,
@@ -476,6 +505,9 @@ pub struct State {
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
+    pub ics_events: Vec<Event>,
+    pub google_events: Vec<Event>,
+    pub google: GoogleState,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
@@ -583,6 +615,9 @@ impl State {
             weather: None,
             towns: vec![],
             events: vec![],
+            ics_events: vec![],
+            google_events: vec![],
+            google: GoogleState::default(),
             own: vec![],
             todos: vec![],
             stash: Default::default(),
@@ -914,17 +949,37 @@ impl State {
     fn next_event(&self) -> Option<usize> {
         self.events.iter().position(|e| !e.all_day && e.start >= self.now - 300 && e.start <= self.now + 3600)
     }
-    /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
-    pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
+    pub fn rebuild_events(&mut self) {
+        self.events = smooth_core::gcal::merge_events(&self.google_events, &self.ics_events);
+    }
+    pub fn agenda(&self, day: Date) -> Vec<AgendaItem> {
         let (a, b) = (day.at(0), day.add(1).at(0));
-        let mut v: Vec<_> = self
+        let mut v: Vec<AgendaItem> = self
             .events
             .iter()
             .filter(|e| e.start < b && e.end.max(e.start + 1) > a)
-            .map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None))
+            .map(|e| AgendaItem {
+                start: if e.all_day { a } else { e.start },
+                end: if e.all_day { b } else { e.end },
+                title: e.title.clone(),
+                place: e.place.clone(),
+                all_day: e.all_day,
+                own: None,
+                google_id: e.id.clone(),
+                link: e.link.clone(),
+            })
             .collect();
-        v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
-        v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
+        v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| AgendaItem {
+            start: e.start,
+            end: e.start,
+            title: e.title.clone(),
+            place: String::new(),
+            all_day: false,
+            own: Some(i),
+            google_id: None,
+            link: None,
+        }));
+        v.sort_by(|x, y| x.start.cmp(&y.start).then(x.title.cmp(&y.title)));
         v
     }
     pub fn unread(&self) -> usize {
@@ -1003,10 +1058,10 @@ mod tests {
     fn a_holiday_lasts_all_day() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: smooth_core::config::Lang::En, accent: None });
         let d = Date::new(2026, 12, 24);
-        st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
+        st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true, ..Default::default() }];
         for day in [d, d.add(1)] {
             let v = st.agenda(day);
-            assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
+            assert_eq!((v.len(), v[0].start, v[0].end), (1, day.at(0), day.add(1).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
     }

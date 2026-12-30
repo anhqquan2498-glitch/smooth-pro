@@ -288,6 +288,59 @@ impl App {
                 }
                 self.events_changed();
             }
+            Act::GoogleEventDelete(id) => {
+                jobs::google_delete(&self.link, self.st.cfg.feeds.google_calendar.calendar_id.clone(), id);
+            }
+            Act::SyncCalendars => {
+                if !self.st.cfg.feeds.calendars.is_empty() {
+                    self.later(Tick::Calendars, 0);
+                }
+                if self.st.google.status.connected && self.st.cfg.feeds.google_calendar.enabled {
+                    self.later(Tick::GoogleCalendar, 0);
+                }
+            }
+            Act::GoogleImportCreds => {
+                jobs::google_import(&self.link);
+            }
+            Act::GoogleConnect => {
+                if let Some(prev) = self.google_cancel.take() {
+                    prev.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                self.google_cancel = Some(cancel.clone());
+                self.st.google.connecting = true;
+                self.st.google.error.clear();
+                jobs::google_connect(&self.link, cancel);
+                self.dirty |= topic::VIEW;
+            }
+            Act::GoogleCancel => {
+                if let Some(cancel) = self.google_cancel.take() {
+                    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                self.st.google.connecting = false;
+                self.dirty |= topic::VIEW;
+            }
+            Act::GoogleDisconnect => {
+                if let Some(cancel) = self.google_cancel.take() {
+                    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                self.st.google.connecting = false;
+                self.cancel(Tick::GoogleCalendar);
+                match smooth_platform::gcal::disconnect() {
+                    Ok(status) => {
+                        self.st.google.status = status;
+                        self.st.google.calendars.clear();
+                        self.st.google.last_sync = None;
+                        self.st.google.error.clear();
+                        self.st.google_events.clear();
+                        self.st.rebuild_events();
+                    }
+                    Err(e) => {
+                        self.st.google.error = e;
+                    }
+                }
+                self.dirty |= topic::AGENDA | topic::VIEW;
+            }
             Act::Field(f) => self.set_field(Some(f)),
             Act::Submit(f) => self.submit(f),
             Act::Result(i) => {
@@ -656,8 +709,19 @@ impl App {
                         self.todos_changed();
                     }
                     (_, m) => {
-                        self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)) });
-                        self.events_changed();
+                        if self.st.google.status.connected && self.st.cfg.feeds.google_calendar.enabled {
+                            jobs::google_create(
+                                &self.link,
+                                self.st.cfg.feeds.google_calendar.calendar_id.clone(),
+                                e.title,
+                                day,
+                                m,
+                                self.st.cfg.feeds.google_calendar.default_duration,
+                            );
+                        } else {
+                            self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)) });
+                            self.events_changed();
+                        }
                         if f == Field::Todo {
                             self.st.day = day;
                         }
@@ -729,6 +793,8 @@ impl App {
             | Field::FolderName
             | Field::GamePaths
             | Field::ClipExcluded
+            | Field::GoogleClientId
+            | Field::GoogleClientSecret
             | Field::Font
             | Field::Github
             | Field::BluetoothName(_) => self.set_field(None),
@@ -801,6 +867,47 @@ impl App {
             Field::ClipExcluded => {
                 let paths = t.split([';', '\n', '\r']).map(|path| path.trim().trim_matches('"').replace('/', "\\").to_lowercase()).filter(|path| !path.is_empty()).take(32).collect();
                 self.set(|c| c.clipboard.excluded_apps = paths);
+            }
+            Field::GoogleClientId => {
+                if let Some(creds) = smooth_core::gcal::parse_oauth_json(&t) {
+                    match smooth_platform::gcal::save_creds(&creds.client_id, &creds.client_secret) {
+                        Ok(status) => {
+                            self.st.google.status = status;
+                            self.st.google.error.clear();
+                            self.st.drafts.insert(Field::GoogleClientId, TextBox::new(&creds.client_id));
+                            self.st.drafts.remove(&Field::GoogleClientSecret);
+                        }
+                        Err(e) => self.st.google.error = e,
+                    }
+                } else if !t.is_empty() {
+                    let secret = self.st.draft(Field::GoogleClientSecret).trim().to_string();
+                    match smooth_platform::gcal::save_creds(&t, &secret) {
+                        Ok(status) => {
+                            self.st.google.status = status;
+                            self.st.google.error.clear();
+                            self.st.drafts.remove(&Field::GoogleClientSecret);
+                        }
+                        Err(e) => self.st.google.error = e,
+                    }
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Field::GoogleClientSecret => {
+                if !t.is_empty() {
+                    let cid = self.st.draft(Field::GoogleClientId).trim().to_string();
+                    let cid = if cid.is_empty() { self.st.google.status.client_id.clone() } else { cid };
+                    if !cid.is_empty() {
+                        match smooth_platform::gcal::save_creds(&cid, &t) {
+                            Ok(status) => {
+                                self.st.google.status = status;
+                                self.st.google.error.clear();
+                            }
+                            Err(e) => self.st.google.error = e,
+                        }
+                    }
+                }
+                self.st.drafts.remove(&Field::GoogleClientSecret);
+                self.dirty |= topic::VIEW;
             }
             Field::Github => {
                 // A pasted address of the profile is fine too.

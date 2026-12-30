@@ -34,6 +34,18 @@ pub fn choose(shortcut: bool) -> Option<String> {
     }
 }
 
+pub fn json_file() -> Option<std::path::PathBuf> {
+    unsafe {
+        CoUninitialize();
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
+        d.SetOptions(d.GetOptions().ok()? | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM).ok()?;
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("JSON"), pszSpec: w!("*.json") }]).ok()?;
+        d.Show(None).ok()?;
+        Some(smooth_platform::util::take(d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?).into())
+    }
+}
+
 pub fn preset_path(save: bool) -> Option<std::path::PathBuf> {
     unsafe {
         CoUninitialize();

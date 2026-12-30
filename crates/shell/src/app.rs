@@ -75,6 +75,7 @@ pub enum Tick {
     Rescan,
     Weather,
     Calendars,
+    GoogleCalendar,
     Github,
     Limits,
     Claude,
@@ -178,6 +179,7 @@ pub struct App {
     limits_request: u64,
     claude_request: u64,
     file_accounts: Vec<usage::Plan>,
+    google_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
@@ -302,6 +304,7 @@ impl App {
             limits_request: 0,
             claude_request: 0,
             file_accounts: Vec::new(),
+            google_cancel: None,
             agents_at: None,
             hover: None,
             pointer: None,
@@ -344,6 +347,9 @@ impl App {
             quit: false,
         };
         a.tidy();
+        a.st.google.status = os::gcal::status();
+        a.st.google_events = os::gcal::load_cached_events();
+        a.st.rebuild_events();
         let _ = a.to.clips.send(jobs::ClipCmd::Policy(a.st.cfg.clipboard.clone()));
         if startup_restored && !a.st.cfg.general.start_with_windows {
             a.set(|c| c.general.start_with_windows = true);
@@ -363,7 +369,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::GoogleCalendar, Tick::Github, Tick::Limits, Tick::Agents] {
             a.at(t, now);
         }
         a.after(Tick::Look, 500);
@@ -722,6 +728,14 @@ impl App {
                     self.after(Tick::Calendars, 30 * 60_000);
                 }
             }
+            Tick::GoogleCalendar => {
+                if self.st.google.status.connected && self.st.cfg.feeds.google_calendar.enabled {
+                    self.st.google.syncing = true;
+                    jobs::google_sync(&self.link, self.st.cfg.feeds.google_calendar.calendar_id.clone());
+                    self.after(Tick::GoogleCalendar, u64::from(self.st.cfg.feeds.google_calendar.sync_minutes) * 60_000);
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Tick::Github => {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
@@ -839,7 +853,7 @@ impl App {
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
-                for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
+                for t in [Tick::Weather, Tick::Calendars, Tick::GoogleCalendar, Tick::Github] {
                     self.later(t, 8000);
                 }
                 let _ = self.to.net.send(net::Cmd::Refresh);
@@ -1173,8 +1187,95 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Msg::Events(v) => {
-                st.events = v;
+                st.ics_events = v;
+                st.rebuild_events();
                 self.dirty |= topic::AGENDA;
+            }
+            Msg::GoogleCredsImported(res) => {
+                match res {
+                    Ok(status) => {
+                        st.google.status = status;
+                        st.google.error.clear();
+                        st.drafts.insert(Field::GoogleClientId, TextBox::new(&st.google.status.client_id));
+                        st.drafts.remove(&Field::GoogleClientSecret);
+                        self.say(tr("OAuth credentials imported"), tr("Click Connect to sign in"));
+                    }
+                    Err(e) => {
+                        st.google.error = e.clone();
+                        self.say(tr("Import failed"), &e);
+                    }
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Msg::GoogleConnected(res) => {
+                st.google.connecting = false;
+                self.google_cancel = None;
+                match res {
+                    Ok((status, calendars)) => {
+                        st.google.status = status;
+                        st.google.calendars = calendars;
+                        st.google.error.clear();
+                        self.later(Tick::GoogleCalendar, 0);
+                        self.say(tr("Google Calendar connected"), &self.st.google.status.account.clone());
+                    }
+                    Err(e) => {
+                        st.google.error = e;
+                    }
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Msg::GoogleSynced(res) => {
+                st.google.syncing = false;
+                match res {
+                    Ok((events, calendars)) => {
+                        st.google_events = events;
+                        if !calendars.is_empty() {
+                            st.google.calendars = calendars;
+                        }
+                        st.google.last_sync = Some(util::local_now());
+                        st.google.error.clear();
+                        st.rebuild_events();
+                    }
+                    Err(e) => {
+                        st.google.error = e;
+                    }
+                }
+                self.dirty |= topic::AGENDA | topic::VIEW;
+            }
+            Msg::GoogleCreated { fallback, result } => {
+                match result {
+                    Ok(ev) => {
+                        st.google_events.push(ev);
+                        st.google_events.sort_by(|a, b| (a.start, &a.title).cmp(&(b.start, &b.title)));
+                        os::gcal::save_cached_events(&st.google_events);
+                        st.rebuild_events();
+                        st.google.error.clear();
+                        self.say(tr("Added to Google Calendar"), "");
+                    }
+                    Err(e) => {
+                        st.own.push(fallback);
+                        self.unsaved.own = true;
+                        self.after(Tick::Save, 500);
+                        st.google.error = e;
+                        self.say(tr("Saved locally"), &self.st.google.error.clone());
+                    }
+                }
+                self.dirty |= topic::AGENDA | topic::VIEW;
+            }
+            Msg::GoogleDeleted { id, result } => {
+                match result {
+                    Ok(()) => {
+                        st.google_events.retain(|e| e.id.as_deref() != Some(id.as_str()));
+                        os::gcal::save_cached_events(&st.google_events);
+                        st.rebuild_events();
+                        st.google.error.clear();
+                    }
+                    Err(e) => {
+                        st.google.error = e.clone();
+                        self.say(tr("Could not delete event"), &e);
+                    }
+                }
+                self.dirty |= topic::AGENDA | topic::VIEW;
             }
             Msg::Github(v) => {
                 st.github = v;
@@ -1676,7 +1777,7 @@ impl App {
 
     /// Suspend work that has no visible value while a game owns the screen.
     fn pause_game_work(&mut self) {
-        for tick in [Tick::Stats, Tick::TrayClock, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Claude, Tick::Agents, Tick::Update] {
+        for tick in [Tick::Stats, Tick::TrayClock, Tick::Weather, Tick::Calendars, Tick::GoogleCalendar, Tick::Github, Tick::Limits, Tick::Claude, Tick::Agents, Tick::Update] {
             self.cancel(tick);
         }
     }
@@ -1688,6 +1789,9 @@ impl App {
         }
         if !self.st.cfg.feeds.calendars.is_empty() {
             self.after(Tick::Calendars, 1000);
+        }
+        if self.st.google.status.connected && self.st.cfg.feeds.google_calendar.enabled {
+            self.after(Tick::GoogleCalendar, 1000);
         }
         if !self.st.cfg.feeds.github.is_empty() {
             self.after(Tick::Github, 1000);
@@ -1979,6 +2083,7 @@ impl App {
                 let c = &self.st.cfg;
                 let game_paths = c.games.exes.join("; ");
                 let clip_excluded = c.clipboard.excluded_apps.join("; ");
+                let gcal_client = self.st.google.status.client_id.clone();
                 for (f, t) in [
                     (Field::Name, &c.general.name),
                     (Field::HomeText, &c.bar.home_tile.text),
@@ -1986,6 +2091,7 @@ impl App {
                     (Field::Github, &c.feeds.github),
                     (Field::GamePaths, &game_paths),
                     (Field::ClipExcluded, &clip_excluded),
+                    (Field::GoogleClientId, &gcal_client),
                 ]
                 {
                     self.st.drafts.insert(f, TextBox::new(t));
@@ -2534,8 +2640,16 @@ impl App {
             self.later(Tick::Weather, 0);
         }
         if was.feeds.calendars != now.feeds.calendars {
-            self.st.events.clear();
+            self.st.ics_events.clear();
+            self.st.rebuild_events();
             self.later(Tick::Calendars, 0);
+        }
+        if was.feeds.google_calendar != now.feeds.google_calendar {
+            if now.feeds.google_calendar.enabled && self.st.google.status.connected {
+                self.later(Tick::GoogleCalendar, 0);
+            } else {
+                self.cancel(Tick::GoogleCalendar);
+            }
         }
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);

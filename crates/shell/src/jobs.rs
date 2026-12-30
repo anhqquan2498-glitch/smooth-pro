@@ -53,6 +53,17 @@ pub enum Msg {
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
+    GoogleCredsImported(Result<os::gcal::Status, String>),
+    GoogleConnected(Result<(os::gcal::Status, Vec<smooth_core::gcal::CalendarInfo>), String>),
+    GoogleSynced(Result<(Vec<Event>, Vec<smooth_core::gcal::CalendarInfo>), String>),
+    GoogleCreated {
+        fallback: smooth_core::store::OwnEvent,
+        result: Result<Event, String>,
+    },
+    GoogleDeleted {
+        id: String,
+        result: Result<(), String>,
+    },
     Github(Vec<(Date, u8, u32)>),
     Limits(u64, Vec<Plan>, Found),
     Claude(u64, crate::install::Claude),
@@ -365,6 +376,40 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
         }
         all.sort_by_key(|e| e.start);
         link.send(Msg::Events(all));
+    });
+}
+pub fn google_import(link: &Link) {
+    let link = link.clone();
+    thread("gcal-import", move || {
+        let Some(path) = crate::pick::json_file() else { return };
+        link.send(Msg::GoogleCredsImported(os::gcal::import_creds_file(&path)));
+    });
+}
+pub fn google_connect(link: &Link, cancel: Arc<AtomicBool>) {
+    let link = link.clone();
+    thread("gcal-auth", move || {
+        link.send(Msg::GoogleConnected(os::gcal::connect(&cancel)));
+    });
+}
+pub fn google_sync(link: &Link, calendar_id: String) {
+    let link = link.clone();
+    thread("gcal-sync", move || {
+        link.send(Msg::GoogleSynced(os::gcal::sync(&calendar_id)));
+    });
+}
+pub fn google_create(link: &Link, calendar_id: String, title: String, day: Date, minutes: Option<i64>, duration_minutes: u16) {
+    let link = link.clone();
+    let fallback = smooth_core::store::OwnEvent { title: title.clone(), start: day.at(minutes.unwrap_or(0)) };
+    thread("gcal-create", move || {
+        let result = os::gcal::create_event(&calendar_id, &title, day, minutes, duration_minutes);
+        link.send(Msg::GoogleCreated { fallback, result });
+    });
+}
+pub fn google_delete(link: &Link, calendar_id: String, event_id: String) {
+    let link = link.clone();
+    thread("gcal-delete", move || {
+        let result = os::gcal::delete_event(&calendar_id, &event_id);
+        link.send(Msg::GoogleDeleted { id: event_id, result });
     });
 }
 fn hash(s: &str) -> u64 {
