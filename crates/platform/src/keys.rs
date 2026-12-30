@@ -20,6 +20,7 @@ pub enum Key {
     Calendar,
     LayoutChanged,
     Search,
+    Home,
     /// Win+V: what was copied.
     Clips,
     /// Alt+Tab pressed; true goes backwards.
@@ -200,7 +201,8 @@ impl Machine {
                     0x42 if !self.shift => Some(Key::Tray),
                     0x4E if !self.shift => Some(Key::Calendar),
                     // Win+Shift+S is a screenshot and stays with Windows.
-                    0x53 | 0x51 if !self.shift => Some(Key::Search),
+                    0x53 if !self.shift => Some(Key::Search),
+                    0x51 if !self.shift => Some(Key::Home),
                     _ => None,
                 };
                 if let Some(k) = k {
@@ -388,6 +390,24 @@ mod tests {
         }
         let sequence = [(LWIN, true), (VK_SPACE.0, true), (VK_SPACE.0, false), (LWIN, false)];
         assert!(run(&mut Machine::default(), &ALL, &sequence).iter().all(|v| *v == Verdict::default()));
+    }
+
+    #[test]
+    fn win_q_opens_home_and_win_s_opens_search() {
+        let q_press = [(LWIN, true), (VK_Q.0, true), (VK_Q.0, true), (VK_Q.0, false), (LWIN, false)];
+        let v = run(&mut Machine::default(), &ALL, &q_press);
+        assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::Home) });
+        assert_eq!((v[2].key, v[2].swallow, v[3].swallow), (None, true, true));
+        assert_eq!(v[4], Verdict { swallow: false, mask: true, key: None });
+        let disabled = On { win: false, ..ALL };
+        assert!(run(&mut Machine::default(), &disabled, &q_press).iter().all(|v| *v == Verdict::default()));
+        let shifted = [(LWIN, true), (VK_LSHIFT.0, true), (VK_Q.0, true), (VK_Q.0, false), (VK_LSHIFT.0, false), (LWIN, false)];
+        assert!(run(&mut Machine::default(), &ALL, &shifted).iter().all(|v| *v == Verdict::default()));
+        let s_press = [(LWIN, true), (VK_S.0, true), (VK_S.0, false), (LWIN, false)];
+        let sv = run(&mut Machine::default(), &ALL, &s_press);
+        assert_eq!(sv[1], Verdict { swallow: true, mask: false, key: Some(Key::Search) });
+        assert_eq!(sv[2], Verdict { swallow: true, mask: false, key: None });
+        assert_eq!(sv[3], Verdict { swallow: false, mask: true, key: None });
     }
 
     #[test]

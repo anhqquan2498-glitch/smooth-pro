@@ -1440,6 +1440,7 @@ impl App {
                 }
             }
             Key::Search => toggle(self, What::Start),
+            Key::Home => toggle(self, What::Home),
             Key::Clips => toggle(self, What::Clips),
             Key::Quick => toggle(self, What::Quick(Quick::Main)),
             Key::Calendar => toggle(self, What::Calendar),

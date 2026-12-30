@@ -753,7 +753,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Keys => {
             l.section(tr("Taken over from Windows"));
-            l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+B, Win+N, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
+            l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+B, Win+N, Win+Q, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
             l.toggle("Alt+Tab", tr("Type to filter. Hover for × or press Del to close a window."), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
             let volume = if cfg.bar.home_tile.popups_enabled() { tr("The pill shows the volume instead of the Windows bubble") } else { tr("Adjust volume with Home popups off") };
             l.toggle(tr("Volume keys"), volume, cfg.general.media_keys, |c| c.general.media_keys ^= true);
@@ -771,6 +771,7 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + A", tr("Quick settings")),
                 ("Win + B", tr("Apps in the background")),
                 ("Win + N", tr("Calendar and notifications")),
+                ("Win + Q", tr("Home panel")),
                 ("Win + Space", tr("Keyboard layout")),
                 ("Win + V", tr("What you copied")),
                 ("Alt + Tab", tr("Switch windows")),
