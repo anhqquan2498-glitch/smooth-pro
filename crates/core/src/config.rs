@@ -168,6 +168,7 @@ pub struct Config {
     pub alerts: Alerts,
     pub games: Games,
     pub feeds: Feeds,
+    pub clipboard: ClipboardCfg,
     pub ai: Ai,
     /// Per-device Bluetooth presentation overrides, keyed by the Windows device name.
     pub bluetooth: BluetoothCfg,
@@ -862,6 +863,43 @@ pub struct Feeds {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ClipboardCfg {
+    pub excluded_apps: Vec<String>,
+    pub keep_days: u16,
+    pub max_items: u16,
+    pub max_pictures: u16,
+    pub ignore_images: bool,
+}
+
+impl Default for ClipboardCfg {
+    fn default() -> Self {
+        Self { excluded_apps: vec![], keep_days: 0, max_items: 150, max_pictures: 60, ignore_images: false }
+    }
+}
+
+impl ClipboardCfg {
+    pub fn excludes(&self, program: &str) -> bool {
+        let normalized = program.trim().trim_matches('"').replace('/', "\\").to_ascii_lowercase();
+        if normalized.is_empty() {
+            return false;
+        }
+        let base = normalized.rsplit('\\').next().unwrap_or(&normalized);
+        let stem = base.strip_suffix(".exe").unwrap_or(base);
+        self.excluded_apps.iter().any(|raw| {
+            let entry = raw.trim().trim_matches('"').replace('/', "\\").to_ascii_lowercase();
+            if entry.is_empty() {
+                return false;
+            }
+            if entry == normalized || entry == base {
+                return true;
+            }
+            !entry.contains('\\') && !entry.ends_with(".exe") && entry == stem
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
@@ -1066,6 +1104,7 @@ impl Config {
             alerts: section(&t, "alerts"),
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
+            clipboard: section(&t, "clipboard"),
             ai: section(&t, "ai"),
             bluetooth: section(&t, "bluetooth"),
         };
@@ -1152,6 +1191,18 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.clipboard.keep_days = self.clipboard.keep_days.min(365);
+        self.clipboard.max_items = self.clipboard.max_items.clamp(20, 500);
+        self.clipboard.max_pictures = self.clipboard.max_pictures.clamp(10, 200);
+        let mut seen_apps = std::collections::HashSet::new();
+        self.clipboard.excluded_apps = self
+            .clipboard
+            .excluded_apps
+            .drain(..)
+            .map(|p| p.trim().trim_matches('"').replace('/', "\\").to_ascii_lowercase())
+            .filter(|p| !p.is_empty() && seen_apps.insert(p.clone()))
+            .take(32)
+            .collect();
         self.bluetooth.devices.retain(|key, value| {
             let keep = !key.trim().is_empty();
             value.label = value.label.chars().filter(|c| !c.is_control()).take(40).collect();
@@ -1269,6 +1320,31 @@ mod tests {
         c.bar.auto_hide.edge_px = 50;
         c.repair();
         assert_eq!(c.bar.auto_hide.edge_px, 12);
+    }
+
+    #[test]
+    fn clipboard_config_defaults_clamp_and_app_exclusion() {
+        let mut c = Config::default();
+        assert_eq!(c.clipboard, ClipboardCfg { excluded_apps: vec![], keep_days: 0, max_items: 150, max_pictures: 60, ignore_images: false });
+        c.clipboard = ClipboardCfg {
+            excluded_apps: vec!["KeePass.EXE".into(), "  \"C:/Apps/1Password.exe\" ".into(), "keepass.exe".into(), "bitwarden".into(), "".into()],
+            keep_days: 999,
+            max_items: 5,
+            max_pictures: 999,
+            ignore_images: true,
+        };
+        c.repair();
+        assert_eq!(c.clipboard.keep_days, 365);
+        assert_eq!(c.clipboard.max_items, 20);
+        assert_eq!(c.clipboard.max_pictures, 200);
+        assert_eq!(c.clipboard.excluded_apps, vec!["keepass.exe", "c:\\apps\\1password.exe", "bitwarden"]);
+        assert!(c.clipboard.excludes(r"C:\Program Files\KeePass Password Safe 2\KeePass.exe"));
+        assert!(c.clipboard.excludes(r"C:\Apps\1Password.exe"));
+        assert!(c.clipboard.excludes(r"C:\Users\me\Bitwarden.exe"));
+        assert!(!c.clipboard.excludes(r"C:\Windows\notepad.exe"));
+        assert!(!c.clipboard.excludes(""));
+        let restored = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(restored.clipboard, c.clipboard);
     }
 
     #[test]

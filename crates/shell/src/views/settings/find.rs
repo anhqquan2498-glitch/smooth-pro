@@ -91,6 +91,10 @@ fn results(query: &str) -> Vec<(Page, &'static str, Option<Island>)> {
         (Ai, "On the bar", "logo thanh taskbar ai limits phần trăm"),
         (General, "What to call you", "tên hiển thị"),
         (General, "Step aside for games", "trò chơi game fullscreen"),
+        (Privacy, "Ignored apps", "clipboard chan app loai tru mat khau exclude"),
+        (Privacy, "Auto-delete after", "clipboard tu xoa ngay prune days"),
+        (Privacy, "History limit", "clipboard gioi han lich su max items"),
+        (Privacy, "Skip copied images", "clipboard bo qua anh image"),
     ] {
         add(p, name, keywords, None);
     }

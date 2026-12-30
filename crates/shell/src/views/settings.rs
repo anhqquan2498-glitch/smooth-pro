@@ -807,6 +807,11 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, codes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
+            l.field(tr("Ignored apps"), tr("Full paths or .exe names separated by semicolons"), Field::ClipExcluded, "keepass.exe; 1password.exe");
+            l.adjust(tr("Auto-delete after"), tr("Remove unpinned clipboard items after this many days (0 keeps forever)"), cfg.clipboard.keep_days.into(), Control::ClipDays, " d");
+            l.adjust(tr("History limit"), tr("Maximum unpinned text and file items kept"), cfg.clipboard.max_items.into(), Control::ClipLimit, "");
+            l.toggle(tr("Skip copied images"), tr("Keep only text and files in clipboard history"), cfg.clipboard.ignore_images, |c| c.clipboard.ignore_images ^= true);
+            l.button(tr("Clear clipboard history"), tr("Removes everything except pinned items"), tr("Clear"), Act::StashClear);
             l.section(tr("What goes online"));
             if cfg!(feature = "msi") {
                 l.note(tr("Optional online features include weather, calendars, GitHub activity, web searches and custom usage limits."));

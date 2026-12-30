@@ -1203,7 +1203,7 @@ impl App {
                 }
                 return;
             }
-            _ if self.clips_key(k, ctrl) => return,
+            _ if self.clips_key(k, ctrl, shift) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {

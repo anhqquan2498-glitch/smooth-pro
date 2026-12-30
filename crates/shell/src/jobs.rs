@@ -133,28 +133,51 @@ pub struct Copied {
     pub small: Option<Pixels>,
 }
 
-/// Reads what was copied, when told that something was. Programs may take their time to hand it over,
-/// and a big picture takes a while to save.
-pub fn clips(link: &Link) -> Sender<()> {
-    let (tx, rx) = channel::<()>();
+pub enum ClipCmd {
+    Read,
+    Policy(smooth_core::config::ClipboardCfg),
+}
+
+pub fn clips(link: &Link) -> Sender<ClipCmd> {
+    let (tx, rx) = channel::<ClipCmd>();
     let link = link.clone();
     thread("clipboard", move || {
         let mut sequence = 0;
-        while rx.recv().is_ok() {
-            // Of several in a row only the last is still there.
-            while rx.try_recv().is_ok() {}
-            // What we copied ourselves is already where it belongs.
+        let mut policy = smooth_core::config::ClipboardCfg::default();
+        while let Ok(cmd) = rx.recv() {
+            let mut should_read = match cmd {
+                ClipCmd::Read => true,
+                ClipCmd::Policy(p) => {
+                    policy = p;
+                    false
+                }
+            };
+            while let Ok(next) = rx.try_recv() {
+                match next {
+                    ClipCmd::Read => should_read = true,
+                    ClipCmd::Policy(p) => policy = p,
+                }
+            }
+            if !should_read {
+                continue;
+            }
             if os::clipboard::owner() == link.host {
                 continue;
             }
-            // Asked first: the program may be gone once its picture has been read.
-            let from = os::clipboard::owner_program().unwrap_or_default();
+            let from = os::clipboard::owner_program()
+                .filter(|p| !p.is_empty())
+                .or_else(|| os::util::process_path(os::wins::pid(os::util::hwnd(os::wins::foreground()))))
+                .unwrap_or_default();
+            if policy.excludes(&from) {
+                continue;
+            }
             let plain = |kind| Some(Copied { kind, picture: None, small: None });
             let c = os::clipboard::read_changed(0, &mut sequence).and_then(|c| match c {
                 os::clipboard::Clip::Text(t) => plain(StashKind::Text(t)),
                 os::clipboard::Clip::Files(f) => plain(StashKind::Files(f)),
-                os::clipboard::Clip::Image(p) => keep_picture(&p, None, &from),
-                os::clipboard::Clip::Png(b) => keep_picture(&os::image::decode(&b, 0).ok()?, Some(&b), &from),
+                os::clipboard::Clip::Image(p) if !policy.ignore_images => keep_picture(&p, None, &from),
+                os::clipboard::Clip::Png(b) if !policy.ignore_images => keep_picture(&os::image::decode(&b, 0).ok()?, Some(&b), &from),
+                os::clipboard::Clip::Image(_) | os::clipboard::Clip::Png(_) => None,
             });
             if let Some(c) = c {
                 link.send(Msg::Copied(c));

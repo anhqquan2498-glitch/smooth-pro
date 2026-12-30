@@ -297,6 +297,7 @@ fn items(st: &State, sh: &Shared, mut ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![
                 i(g::PASTE, tr("Paste"), Act::Paste(*id)),
+                i(g::TEXT, tr("Paste as plain text"), Act::PastePlain(*id)),
                 i(g::COPY, tr("Copy"), Act::StashCopy(*id)),
                 i(if x.pinned { g::UNPIN } else { g::PIN }, if x.pinned { tr("Unpin") } else { tr("Keep") }, Act::StashPin(*id)),
                 None,

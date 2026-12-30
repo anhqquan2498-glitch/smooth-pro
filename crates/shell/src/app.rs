@@ -141,7 +141,7 @@ pub struct Services {
     pub notes: Sender<notify::Cmd>,
     pub light: Sender<power::Cmd>,
     pub stats: Sender<(Option<bool>, String)>,
-    pub clips: Sender<()>,
+    pub clips: Sender<jobs::ClipCmd>,
     pub loader: Loader,
 }
 
@@ -344,6 +344,7 @@ impl App {
             quit: false,
         };
         a.tidy();
+        let _ = a.to.clips.send(jobs::ClipCmd::Policy(a.st.cfg.clipboard.clone()));
         if startup_restored && !a.st.cfg.general.start_with_windows {
             a.set(|c| c.general.start_with_windows = true);
         }
@@ -591,6 +592,7 @@ impl App {
                     let _ = self.to.net.send(net::Cmd::Devices);
                 }
                 self.screen_time();
+                self.prune_stash();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Second => {
@@ -807,7 +809,7 @@ impl App {
             Ev::Shell(code, h) => self.shell(code, h),
             Ev::Clipboard => {
                 if self.st.cfg.feeds.clipboard {
-                    let _ = self.to.clips.send(());
+                    let _ = self.to.clips.send(jobs::ClipCmd::Read);
                 }
             }
             Ev::Settings(what) => {
@@ -1976,7 +1978,15 @@ impl App {
                 self.st.color_fields();
                 let c = &self.st.cfg;
                 let game_paths = c.games.exes.join("; ");
-                for (f, t) in [(Field::Name, &c.general.name), (Field::HomeText, &c.bar.home_tile.text), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github), (Field::GamePaths, &game_paths)]
+                let clip_excluded = c.clipboard.excluded_apps.join("; ");
+                for (f, t) in [
+                    (Field::Name, &c.general.name),
+                    (Field::HomeText, &c.bar.home_tile.text),
+                    (Field::Font, &c.look.font),
+                    (Field::Github, &c.feeds.github),
+                    (Field::GamePaths, &game_paths),
+                    (Field::ClipExcluded, &clip_excluded),
+                ]
                 {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
@@ -2502,6 +2512,12 @@ impl App {
         }
         if !now.bar.home_tile.popups_enabled() || !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
+        }
+        if was.clipboard != now.clipboard {
+            let _ = self.to.clips.send(jobs::ClipCmd::Policy(now.clipboard.clone()));
+            if now.clipboard.keep_days > 0 || now.clipboard.max_items < was.clipboard.max_items {
+                self.prune_stash();
+            }
         }
         if now.tray.language && !was.tray.language {
             self.refresh_keyboard(true);

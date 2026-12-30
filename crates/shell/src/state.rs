@@ -151,6 +151,7 @@ pub enum Field {
     BadgeColor,
     FolderName,
     GamePaths,
+    ClipExcluded,
     DisplayColor(isize),
     Font,
     Filter,
@@ -231,6 +232,7 @@ pub enum Act {
     Tab(Tab),
     /// Copy it and put it where the user was writing.
     Paste(u64),
+    PastePlain(u64),
     StashCopy(u64),
     StashPin(u64),
     StashDelete(u64),

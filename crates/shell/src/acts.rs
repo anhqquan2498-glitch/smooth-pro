@@ -206,6 +206,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Paste(id) => self.paste(id),
+            Act::PastePlain(id) => self.paste_plain(id),
             Act::StashCopy(id) => self.copy_item(id),
             Act::Sort(s) => self.sort_clips(s),
             Act::Edit(p) => self.draw_on(p),
@@ -727,6 +728,7 @@ impl App {
             | Field::BadgeColor
             | Field::FolderName
             | Field::GamePaths
+            | Field::ClipExcluded
             | Field::Font
             | Field::Github
             | Field::BluetoothName(_) => self.set_field(None),
@@ -796,6 +798,10 @@ impl App {
                 let paths = t.split([';', '\n', '\r']).map(|path| path.trim().trim_matches('"').replace('/', "\\").to_lowercase()).filter(|path| !path.is_empty()).take(32).collect();
                 self.set(|c| c.games.exes = paths);
             }
+            Field::ClipExcluded => {
+                let paths = t.split([';', '\n', '\r']).map(|path| path.trim().trim_matches('"').replace('/', "\\").to_lowercase()).filter(|path| !path.is_empty()).take(32).collect();
+                self.set(|c| c.clipboard.excluded_apps = paths);
+            }
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();
@@ -847,5 +853,6 @@ impl App {
         self.st.todos.retain(|t| !(t.done && t.day < today));
         let old = self.st.now - 90 * 86400;
         self.st.own.retain(|e| e.start > old);
+        self.prune_stash();
     }
 }

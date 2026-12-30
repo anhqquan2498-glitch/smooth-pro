@@ -31,9 +31,13 @@ pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut top = a.cut_top(TOP);
+    if st.stash.items.iter().any(|i| !i.pinned) {
+        ui.icon_button(top.cut_right(36.0).center(34.0, 34.0), g::DELETE, tr("Clear unpinned"), Act::StashClear).tip = Some(tr("Clear unpinned").into());
+        top.cut_right(6.0);
+    }
     let sorts: Vec<_> = Sort::ALL.iter().map(|s| (sort_name(*s).to_string(), *s == st.sort, Act::Sort(*s))).collect();
     let w: f32 = sorts.iter().map(|s| ui.p.measure(&s.0, 12.5, 600) + 26.0).fold(0.0, f32::max) * sorts.len() as f32;
-    ui.segments(top.cut_right(w.min(top.w * 0.55)), &sorts);
+    ui.segments(top.cut_right(w.min(top.w * 0.62)), &sorts);
     top.cut_right(10.0);
     ui.field(top, Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);
@@ -43,13 +47,24 @@ pub fn draw(ui: &mut Ui) {
     let n = plural(st.clips.len() as u64, "item", "items", ["rzecz", "rzeczy", "rzeczy"]);
     let w = ui.p.measure(&n, 11.5, 400) + 4.0;
     ui.right(&n, foot.cut_right(w), 11.5, 400, c.faint);
-    for (key, what) in [("Enter", tr("Paste")), ("Ctrl + Enter", tr("Only copy")), ("Ctrl + P", tr("Keep")), ("Del", tr("Delete")), ("Esc", tr("Close"))] {
-        let k = foot.cut_left(ui.p.measure(key, 11.0, 600) + 12.0);
+    for (key, what) in [
+        ("Enter", tr("Paste")),
+        ("Shift + Enter", tr("Plain text")),
+        ("Ctrl + Enter", tr("Only copy")),
+        ("Ctrl + P", tr("Keep")),
+        ("Del", tr("Delete")),
+        ("Esc", tr("Close")),
+    ] {
+        let kw = ui.p.measure(key, 11.0, 600) + 12.0;
+        let ww = ui.p.measure(what, 11.5, 400) + 18.0;
+        if foot.w < kw + 7.0 + ww {
+            break;
+        }
+        let k = foot.cut_left(kw);
         ui.p.fill(k, 6.0, c.track);
         ui.center(key, k, 11.0, 600, c.dim);
         foot.cut_left(7.0);
-        let w = ui.p.measure(what, 11.5, 400) + 18.0;
-        ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
+        ui.text(what, foot.cut_left(ww), 11.5, 400, c.faint);
     }
 
     if st.clips.is_empty() {
@@ -81,6 +96,7 @@ fn sort_name(s: Sort) -> &'static str {
         Sort::All => tr("All"),
         Sort::Pictures => tr("Pictures"),
         Sort::Texts => tr("Texts"),
+        Sort::Links => tr("Links"),
         Sort::Files => tr("Files"),
     }
 }
@@ -240,7 +256,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     ui.card(a);
     let mut a = a.inset(12.0, 12.0);
     let mut row = a.cut_bottom(36.0);
-    let mut more = vec![(g::COPY, tr("Only copy"), Act::StashCopy(i.id))];
+    let mut more = vec![(g::TEXT, tr("Paste as plain text"), Act::PastePlain(i.id)), (g::COPY, tr("Only copy"), Act::StashCopy(i.id))];
     match &i.kind {
         StashKind::Image(p) => more.extend([(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), (g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]),
         StashKind::Files(f) => more.extend(f.first().map(|f| (g::FOLDER, tr("Show in folder"), Act::Reveal(f.clone())))),

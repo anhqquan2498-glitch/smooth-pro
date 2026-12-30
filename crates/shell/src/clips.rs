@@ -94,8 +94,19 @@ impl App {
         self.keep_as(k, None);
     }
     fn keep_as(&mut self, k: StashKind, p: Option<Picture>) {
-        let gone = self.st.stash.push(k, util::now(), p);
+        let gone = self.st.stash.push_with_limits(k, util::now(), p, self.st.cfg.clipboard.max_items as usize, self.st.cfg.clipboard.max_pictures as usize);
         self.forget_pictures(gone);
+    }
+    pub fn prune_stash(&mut self) {
+        if self.st.cfg.clipboard.keep_days == 0 {
+            return;
+        }
+        let cutoff = util::now() - i64::from(self.st.cfg.clipboard.keep_days) * 86_400;
+        let before = self.st.stash.items.len();
+        let gone = self.st.stash.prune_older_than(cutoff);
+        if self.st.stash.items.len() != before {
+            self.forget_pictures(gone);
+        }
     }
     /// The list has changed, and these pictures are no longer in it.
     pub fn forget_pictures(&mut self, gone: Vec<String>) {
@@ -176,7 +187,7 @@ impl App {
         }
     }
     /// The keyboard in the list; `false` when the key means nothing there.
-    pub fn clips_key(&mut self, k: VIRTUAL_KEY, ctrl: bool) -> bool {
+    pub fn clips_key(&mut self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
         if self.panel() != Some(&What::Clips) || self.focus.is_some() || self.shown.menu.is_some() {
             return false;
         }
@@ -206,6 +217,7 @@ impl App {
                 let text = self.st.drafts.get(&Field::Clips);
                 let act = match k {
                     VK_RETURN if ctrl => Act::StashCopy(id),
+                    VK_RETURN if shift => Act::PastePlain(id),
                     VK_RETURN => Act::Paste(id),
                     VK_P if ctrl => Act::StashPin(id),
                     // These belong to the text of the search as long as they can do something there.
@@ -252,18 +264,31 @@ impl App {
             self.say(tr("Copied"), "");
         }
     }
-    /// Copy it, go back to the window the user was in, and press Ctrl+V there.
     pub fn paste(&mut self, id: u64) {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
         let to = self.before();
-        // Windows does not pass keys on to a program that may do more than we may.
         let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
         if blocked || self.run.hands_off {
             return self.copy_item(id);
         }
-        // Moving up is for when nobody is looking any more.
         self.close(false);
         self.keep(k.clone());
+        self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
+        self.later(Tick::Paste, 0);
+    }
+    pub fn paste_plain(&mut self, id: u64) {
+        let Some(plain) = self.st.stash.get(id).and_then(|i| i.plain_text()) else { return };
+        let k = StashKind::Text(plain);
+        let to = self.before();
+        let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
+        if blocked || self.run.hands_off {
+            if self.put(&k) {
+                self.close(true);
+                self.say(tr("Copied"), "");
+            }
+            return;
+        }
+        self.close(false);
         self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
         self.later(Tick::Paste, 0);
     }

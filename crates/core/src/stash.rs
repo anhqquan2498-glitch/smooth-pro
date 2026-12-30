@@ -64,10 +64,11 @@ pub enum Sort {
     All,
     Pictures,
     Texts,
+    Links,
     Files,
 }
 impl Sort {
-    pub const ALL: [Sort; 4] = [Sort::All, Sort::Pictures, Sort::Texts, Sort::Files];
+    pub const ALL: [Sort; 5] = [Sort::All, Sort::Pictures, Sort::Texts, Sort::Links, Sort::Files];
 }
 
 impl StashItem {
@@ -105,11 +106,23 @@ impl StashItem {
         let head: String = t.trim_start().chars().take(400).collect();
         head.split_whitespace().collect::<Vec<_>>().join(" ")
     }
+    pub fn plain_text(&self) -> Option<String> {
+        match &self.kind {
+            StashKind::Text(t) => {
+                let s = t.split_whitespace().collect::<Vec<_>>().join(" ");
+                (!s.is_empty()).then_some(s)
+            }
+            StashKind::Code { code, .. } => Some(code.clone()),
+            StashKind::Files(f) => (!f.is_empty()).then(|| f.join("\r\n")),
+            StashKind::Image(p) => Some(p.clone()),
+        }
+    }
     pub fn is(&self, s: Sort) -> bool {
         match s {
             Sort::All => true,
             Sort::Pictures => self.face().is_some(),
             Sort::Texts => matches!(self.kind, StashKind::Text(_) | StashKind::Code { .. }),
+            Sort::Links => self.link().is_some(),
             Sort::Files => matches!(self.kind, StashKind::Files(_)),
         }
     }
@@ -192,8 +205,10 @@ impl Stash {
     const PICTURE_BYTES: u64 = 400_000_000;
     const TEXT_BYTES: u64 = 1_500_000;
 
-    /// The same thing copied again moves up. Returns image files that fell out.
     pub fn push(&mut self, kind: StashKind, at: i64, picture: Option<Picture>) -> Vec<String> {
+        self.push_with_limits(kind, at, picture, Self::OTHERS, Self::PICTURES)
+    }
+    pub fn push_with_limits(&mut self, kind: StashKind, at: i64, picture: Option<Picture>, max_items: usize, max_pictures: usize) -> Vec<String> {
         let mut new = match self.items.iter().position(|x| x.kind == kind) {
             Some(i) => self.items.remove(i),
             None => {
@@ -207,11 +222,10 @@ impl Stash {
         }
         let image = new.is_image();
         self.items.insert(0, new);
-        self.trim(image)
+        self.trim(image, if image { max_pictures.max(1) } else { max_items.max(1) })
     }
-    /// Let go of the oldest ones of a kind while there are too many. The newest always stays.
-    fn trim(&mut self, image: bool) -> Vec<String> {
-        let (most, bytes) = if image { (Self::PICTURES, Self::PICTURE_BYTES) } else { (Self::OTHERS, Self::TEXT_BYTES) };
+    fn trim(&mut self, image: bool, most: usize) -> Vec<String> {
+        let bytes = if image { Self::PICTURE_BYTES } else { Self::TEXT_BYTES };
         let mut gone = vec![];
         loop {
             let of: Vec<usize> = (0..self.items.len()).filter(|&i| !self.items[i].pinned && self.items[i].is_image() == image).collect();
@@ -221,6 +235,11 @@ impl Stash {
                 _ => return images(&gone),
             }
         }
+    }
+    pub fn prune_older_than(&mut self, cutoff: i64) -> Vec<String> {
+        let (keep, gone) = std::mem::take(&mut self.items).into_iter().partition(|i| i.pinned || i.at >= cutoff);
+        self.items = keep;
+        images(&gone)
     }
     pub fn get(&self, id: u64) -> Option<&StashItem> {
         self.items.iter().find(|i| i.id == id)
@@ -381,5 +400,32 @@ mod tests {
         let s: Stash = serde_json::from_str(r#"{"items":[{"id":7,"at":5,"pinned":true,"kind":{"Image":"x.png"}}],"next":7}"#).unwrap();
         assert_eq!((s.items[0].picture, s.items[0].pinned), (None, true));
         assert!(!serde_json::to_string(&s).unwrap().contains("picture"));
+    }
+
+    #[test]
+    fn sort_links_and_plain_text_conversion() {
+        let mut s = Stash::default();
+        s.push(text("hello\r\n   world\t!"), 1, None);
+        s.push(text("https://example.com/docs"), 2, None);
+        s.push(StashKind::Files(vec![r"C:\a.txt".into(), r"C:\b.txt".into()]), 3, None);
+        assert_eq!(s.find("", Sort::Links).len(), 1);
+        assert_eq!(s.get(s.find("", Sort::Links)[0]).unwrap().kind, text("https://example.com/docs"));
+        assert_eq!(s.items[2].plain_text().as_deref(), Some("hello world !"));
+        assert_eq!(s.items[0].plain_text().as_deref(), Some("C:\\a.txt\r\nC:\\b.txt"));
+        assert_eq!(StashItem { id: 9, at: 0, pinned: false, kind: text("   "), picture: None }.plain_text(), None);
+    }
+
+    #[test]
+    fn prune_older_than_keeps_pinned_and_recent_items() {
+        let mut s = Stash::default();
+        s.push(image("old"), 100, Some(SHOT));
+        s.push(image("pinned_old"), 100, Some(SHOT));
+        s.items[0].pinned = true;
+        s.push(text("recent"), 500, None);
+        let gone = s.prune_older_than(200);
+        assert_eq!(gone, ["old.png"]);
+        assert_eq!(s.items.len(), 2);
+        assert!(s.items.iter().any(|i| i.kind == image("pinned_old")));
+        assert!(s.items.iter().any(|i| i.kind == text("recent")));
     }
 }
