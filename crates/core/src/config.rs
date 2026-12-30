@@ -855,10 +855,26 @@ pub struct Games {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct GoogleCalendarCfg {
+    pub enabled: bool,
+    pub calendar_id: String,
+    pub sync_minutes: u16,
+    pub default_duration: u16,
+}
+
+impl Default for GoogleCalendarCfg {
+    fn default() -> Self {
+        Self { enabled: true, calendar_id: "primary".into(), sync_minutes: 5, default_duration: 60 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
+    pub google_calendar: GoogleCalendarCfg,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1022,7 +1038,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], clipboard: true, google_calendar: GoogleCalendarCfg::default() }
     }
 }
 
@@ -1191,6 +1207,13 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.feeds.google_calendar.sync_minutes = self.feeds.google_calendar.sync_minutes.clamp(1, 60);
+        self.feeds.google_calendar.default_duration = self.feeds.google_calendar.default_duration.clamp(15, 480);
+        if self.feeds.google_calendar.calendar_id.trim().is_empty() {
+            self.feeds.google_calendar.calendar_id = "primary".into();
+        } else {
+            self.feeds.google_calendar.calendar_id = self.feeds.google_calendar.calendar_id.trim().to_string();
+        }
         self.clipboard.keep_days = self.clipboard.keep_days.min(365);
         self.clipboard.max_items = self.clipboard.max_items.clamp(20, 500);
         self.clipboard.max_pictures = self.clipboard.max_pictures.clamp(10, 200);
@@ -1345,6 +1368,29 @@ mod tests {
         assert!(!c.clipboard.excludes(""));
         let restored = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert_eq!(restored.clipboard, c.clipboard);
+    }
+
+    #[test]
+    fn google_calendar_config_defaults_and_clamping() {
+        let mut c = Config::default();
+        assert_eq!(
+            c.feeds.google_calendar,
+            GoogleCalendarCfg { enabled: true, calendar_id: "primary".into(), sync_minutes: 5, default_duration: 60 }
+        );
+        c.feeds.google_calendar = GoogleCalendarCfg { enabled: false, calendar_id: "   ".into(), sync_minutes: 0, default_duration: 999 };
+        c.repair();
+        assert_eq!(c.feeds.google_calendar.calendar_id, "primary");
+        assert_eq!(c.feeds.google_calendar.sync_minutes, 1);
+        assert_eq!(c.feeds.google_calendar.default_duration, 480);
+        c.feeds.google_calendar.calendar_id = " work@example.com ".into();
+        c.feeds.google_calendar.sync_minutes = 120;
+        c.feeds.google_calendar.default_duration = 5;
+        c.repair();
+        assert_eq!(c.feeds.google_calendar.calendar_id, "work@example.com");
+        assert_eq!(c.feeds.google_calendar.sync_minutes, 60);
+        assert_eq!(c.feeds.google_calendar.default_duration, 15);
+        let restored = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(restored.feeds.google_calendar, c.feeds.google_calendar);
     }
 
     #[test]

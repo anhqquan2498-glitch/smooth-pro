@@ -1,14 +1,17 @@
 //! Reads calendars in iCalendar form and lists what happens between two days.
 use crate::date::{Date, DAY};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Event {
     pub title: String,
     pub place: String,
-    /// Local seconds.
     pub start: i64,
     pub end: i64,
     pub all_day: bool,
+    pub id: Option<String>,
+    pub calendar_id: Option<String>,
+    pub link: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -215,7 +218,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
             let s = here(t, zone);
             let gone = r.skip.contains(&s) || r.recurrence_id.is_none() && moved.iter().any(|m| m.0 == r.uid && m.1 == s);
             if !gone && s < hi && (s + len > lo || s >= lo) {
-                out.push(Event { title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day });
+                out.push(Event { title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day, id: None, calendar_id: None, link: None });
             }
         };
         if r.rule.is_empty() || r.recurrence_id.is_some() {

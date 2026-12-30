@@ -8,6 +8,7 @@ pub mod context;
 pub mod date;
 pub mod edit;
 pub mod feeds;
+pub mod gcal;
 pub mod groups;
 pub mod i18n;
 pub mod ics;
