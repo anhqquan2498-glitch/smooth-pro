@@ -194,17 +194,17 @@ mod tests {
         let mut cache = None;
         let exe = Path::new(r"C:\tools\agy.exe");
         let other = Path::new(r"C:\other\agy.exe");
-        let mut calls = 0;
-        let mut probe = || {
-            calls += 1;
+        let calls = std::cell::Cell::new(0);
+        let probe = || {
+            calls.set(calls.get() + 1);
             Ok("1.5.22".to_string())
         };
-        assert_eq!(resolve_version(&mut cache, exe, Some((100, 1)), &mut probe), Ok(Version(1, 5, 22)));
-        assert_eq!(resolve_version(&mut cache, exe, Some((100, 1)), &mut probe), Ok(Version(1, 5, 22)));
-        assert_eq!(calls, 1);
-        assert_eq!(resolve_version(&mut cache, exe, Some((100, 2)), &mut probe), Ok(Version(1, 5, 22)));
-        assert_eq!(calls, 2);
-        assert_eq!(resolve_version(&mut cache, other, Some((100, 2)), &mut probe), Ok(Version(1, 5, 22)));
-        assert_eq!(calls, 3);
+        assert_eq!(resolve_version(&mut cache, exe, Some((100, 1)), probe), Ok(Version(1, 5, 22)));
+        assert_eq!(resolve_version(&mut cache, exe, Some((100, 1)), probe), Ok(Version(1, 5, 22)));
+        assert_eq!(calls.get(), 1);
+        assert_eq!(resolve_version(&mut cache, exe, Some((100, 2)), probe), Ok(Version(1, 5, 22)));
+        assert_eq!(calls.get(), 2);
+        assert_eq!(resolve_version(&mut cache, other, Some((100, 2)), probe), Ok(Version(1, 5, 22)));
+        assert_eq!(calls.get(), 3);
     }
 }

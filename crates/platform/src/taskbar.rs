@@ -402,7 +402,7 @@ fn parse_strip_batch(args: &[String]) -> Vec<(isize, Bounds)> {
         return Vec::new();
     }
     let mut out = Vec::with_capacity(args.len() / 6);
-    for chunk in args.chunks_exact(6) {
+    for chunk in args.as_chunks::<6>().0 {
         let (Ok(h), Ok(edge)) = (chunk[0].parse::<isize>(), chunk[1].parse::<u32>()) else { continue };
         let (Ok(left), Ok(top), Ok(right), Ok(bottom)) = (chunk[2].parse(), chunk[3].parse(), chunk[4].parse(), chunk[5].parse()) else { continue };
         if h == 0 || !matches!(edge, ABE_TOP | ABE_BOTTOM) || left >= right || top >= bottom {
