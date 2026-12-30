@@ -826,8 +826,14 @@ impl App {
                 }
                 self.after(Tick::Display, 400);
             }
-            Ev::Display => self.after(Tick::Display, 400),
-            Ev::WorkArea => self.after(Tick::Look, 250),
+            Ev::Display => {
+                smooth_platform::diag_log!("display", "display change event");
+                self.after(Tick::Display, 400);
+            }
+            Ev::WorkArea => {
+                smooth_platform::diag_log!("display", "work area change event");
+                self.after(Tick::Look, 250);
+            }
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
@@ -1345,6 +1351,12 @@ impl App {
             screens.push(screen);
         }
         self.screens = screens;
+        smooth_platform::diag_log!(
+            "display",
+            "built {} screen(s): {:?}",
+            self.screens.len(),
+            self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h, s.scale)).collect::<Vec<_>>()
+        );
         for s in &self.screens {
             crate::drop::accept(s.input);
         }
@@ -1390,6 +1402,7 @@ impl App {
                 self.reserve();
             }
         } else {
+            smooth_platform::diag_log!("display", "build failed attempt={}", self.failed + 1);
             self.after(Tick::Display, 2000);
             self.failed += 1;
             if self.failed == GIVE_BACK && !self.run.trial {
@@ -1445,11 +1458,13 @@ impl App {
             return;
         }
         let Some(explorer) = taskbar::explorer_bars().into_iter().next().map(util::id) else {
+            smooth_platform::diag_log!("explorer", "not found, retrying");
             self.after(Tick::Explorer, 2000);
             return;
         };
         let previous = self.explorer.replace(explorer);
         if previous != Some(explorer) {
+            smooth_platform::diag_log!("explorer", "hwnd changed {:?} -> {:#x}", previous, explorer);
             if previous.is_none() || !taskbar::hidden() {
                 taskbar::hide();
             } else {
@@ -1716,6 +1731,17 @@ impl App {
                 news: self.st.cfg.bar.home_tile.popups_enabled() && (pointed || shot || self.news(full)),
             });
             if s.side != side {
+                smooth_platform::diag_log!(
+                    "bar",
+                    "screen={:#x} side {:?} -> {:?} hide={:?} revealed={:?} covered={} attention_peek={}",
+                    id,
+                    s.side,
+                    side,
+                    self.st.cfg.bar.hide,
+                    self.revealed,
+                    full,
+                    self.attention_peek.len()
+                );
                 let from = self.along(&self.screens[n]);
                 self.screens[n].step_aside(&self.st, self.motion, side, from);
                 self.dirty |= topic::CLOCK;
@@ -2184,6 +2210,9 @@ impl App {
                     icons.insert(format!("tray:{i}"), b);
                 }
                 drop(icons);
+                if self.st.tray.len() != v.len() {
+                    smooth_platform::diag_log!("tray", "icon count {} -> {}", self.st.tray.len(), v.len());
+                }
                 self.st.tray = v;
                 self.dirty |= topic::TRAY;
             }

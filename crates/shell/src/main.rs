@@ -34,6 +34,7 @@ use windows::Win32::UI::HiDpi::*;
 const HELP: &str = "smooth [option]
   (nothing)     start, or open the settings of the running copy
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
+  --log         write a rolling diagnostic log (up to 1 MB) to smooth.log
   --quit        end the running copy
   --restore     bring the Windows taskbar back
   --version";
@@ -60,8 +61,14 @@ fn main() {
         return taskbar::place(&args[1..]);
     }
     smooth_core::i18n::set_language(util::system_look().language);
+    let launch_flags = !args.is_empty() && args.iter().all(|a| matches!(a.as_str(), "--try" | "--log" | install::STARTUP));
+    if args.is_empty() || launch_flags {
+        let trial = args.iter().any(|a| a == "--try");
+        let startup = args.iter().any(|a| a == install::STARTUP);
+        let log = args.iter().any(|a| a == "--log") || std::env::var("SMOOTH_LOG").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"));
+        return run(trial, startup, log);
+    }
     match first {
-        "" | "--try" | install::STARTUP => run(first == "--try", first == install::STARTUP),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
@@ -103,7 +110,7 @@ fn main() {
     }
 }
 
-fn run(trial: bool, startup: bool) {
+fn run(trial: bool, startup: bool, log: bool) {
     let since = Instant::now();
     while !guard::alone() {
         if startup {
@@ -118,6 +125,11 @@ fn run(trial: bool, startup: bool) {
     }
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
+    let log_path = util::data_dir().join("smooth.log");
+    if log {
+        smooth_platform::diag::enable(log_path.clone());
+        smooth_platform::diag_log!("start", "trial={} startup={} screens={:#x}", trial, startup, screens);
+    }
     let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
     if startup {
         // Sign-in can run the shortcut before Explorer has created the first taskbar.
@@ -131,14 +143,17 @@ fn run(trial: bool, startup: bool) {
         guard::start();
     }
     let before = std::panic::take_hook();
+    let panic_log = log_path.clone();
     std::panic::set_hook(Box::new(move |p| {
         let text = format!("{} {}\n{p}\n{}\n", smooth_core::APP, env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
-        let _ = std::fs::write(util::data_dir().join("crash.txt"), text);
+        let _ = std::fs::write(util::data_dir().join("crash.txt"), &text);
+        smooth_platform::diag::log_panic(panic_log.clone(), &text);
         before(p);
     }));
     match std::panic::catch_unwind(|| app::start(how)) {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
+            smooth_platform::diag::log_panic(log_path, &format!("fatal: {e}\n"));
             if !trial {
                 taskbar::give_back(PATIENCE);
             }
