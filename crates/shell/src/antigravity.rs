@@ -7,7 +7,8 @@ use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,10 +88,48 @@ fn arguments(version: Version) -> Result<&'static [&'static str], Error> {
     }
 }
 
+struct CachedVersion {
+    exe: PathBuf,
+    stamp: Option<(u64, u128)>,
+    version: Version,
+}
+
+fn version_cache() -> &'static Mutex<Option<CachedVersion>> {
+    static VERSION_CACHE: OnceLock<Mutex<Option<CachedVersion>>> = OnceLock::new();
+    VERSION_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn file_stamp(exe: &Path) -> Option<(u64, u128)> {
+    let meta = std::fs::metadata(exe).ok()?;
+    let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_nanos();
+    Some((meta.len(), modified))
+}
+
+fn resolve_version(
+    cache: &mut Option<CachedVersion>,
+    exe: &Path,
+    stamp: Option<(u64, u128)>,
+    probe: impl FnOnce() -> Result<String, Error>,
+) -> Result<Version, Error> {
+    if let (Some(entry), Some(now_stamp)) = (cache.as_ref(), stamp) {
+        if entry.exe == exe && entry.stamp == Some(now_stamp) {
+            return Ok(entry.version);
+        }
+    }
+    let text = probe()?;
+    let version = Version::parse(&text).ok_or(Error::Outdated)?;
+    *cache = Some(CachedVersion { exe: exe.to_path_buf(), stamp, version });
+    Ok(version)
+}
+
 fn read() -> Result<Plan, Error> {
     let exe = executable().ok_or(Error::Missing)?;
-    let version = output(&exe, &["--version"], 5)?;
-    let args = arguments(Version::parse(&version).ok_or(Error::Outdated)?)?;
+    let stamp = file_stamp(&exe);
+    let version = {
+        let mut cache = version_cache().lock().unwrap_or_else(|e| e.into_inner());
+        resolve_version(&mut cache, &exe, stamp, || output(&exe, &["--version"], 5))?
+    };
+    let args = arguments(version)?;
     let text = output(&exe, args, 18)?;
     let report = serde_json::from_str(&text).map_err(|_| Error::Unavailable)?;
     usage::antigravity(&report, now()).ok_or(Error::NoQuota)
@@ -148,5 +187,24 @@ mod tests {
         assert!(!src.finish(0, Ok(plan)));
         assert!(src.plan.is_none());
         assert!(src.error.is_none());
+    }
+
+    #[test]
+    fn version_cache_reuses_probe_until_binary_changes() {
+        let mut cache = None;
+        let exe = Path::new(r"C:\tools\agy.exe");
+        let other = Path::new(r"C:\other\agy.exe");
+        let mut calls = 0;
+        let mut probe = || {
+            calls += 1;
+            Ok("1.5.22".to_string())
+        };
+        assert_eq!(resolve_version(&mut cache, exe, Some((100, 1)), &mut probe), Ok(Version(1, 5, 22)));
+        assert_eq!(resolve_version(&mut cache, exe, Some((100, 1)), &mut probe), Ok(Version(1, 5, 22)));
+        assert_eq!(calls, 1);
+        assert_eq!(resolve_version(&mut cache, exe, Some((100, 2)), &mut probe), Ok(Version(1, 5, 22)));
+        assert_eq!(calls, 2);
+        assert_eq!(resolve_version(&mut cache, other, Some((100, 2)), &mut probe), Ok(Version(1, 5, 22)));
+        assert_eq!(calls, 3);
     }
 }

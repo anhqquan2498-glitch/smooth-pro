@@ -3,17 +3,19 @@
 //! Before anything is hidden the original state is written to a file. As long as that file
 //! exists the taskbar is ours to restore: on exit, by the guard process, or on the next start.
 use crate::util::data_dir;
+use std::collections::HashMap;
+use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::Threading::{GetCurrentProcessId, CREATE_NO_WINDOW};
+use windows::Win32::System::Threading::{GetCurrentProcessId, WaitForSingleObject, CREATE_NO_WINDOW};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -218,6 +220,92 @@ impl Bounds {
 }
 
 /// Reserves a strip along the screen edge, so maximised windows do not go under the bar.
+struct PendingStrip {
+    hwnd: isize,
+    message: u32,
+    register: bool,
+    bounds: Bounds,
+    due: Instant,
+    flag: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct StripBatch {
+    pending: HashMap<isize, PendingStrip>,
+    scheduled: bool,
+}
+
+impl StripBatch {
+    fn enqueue(&mut self, mut item: PendingStrip) -> bool {
+        if let Some(prev) = self.pending.remove(&item.hwnd) {
+            item.register |= prev.register;
+            prev.flag.store(false, SeqCst);
+        }
+        self.pending.insert(item.hwnd, item);
+        if self.scheduled {
+            false
+        } else {
+            self.scheduled = true;
+            true
+        }
+    }
+}
+
+fn strip_batch() -> &'static (Mutex<StripBatch>, Condvar) {
+    static STRIP_BATCH: OnceLock<(Mutex<StripBatch>, Condvar)> = OnceLock::new();
+    STRIP_BATCH.get_or_init(|| (Mutex::new(StripBatch::default()), Condvar::new()))
+}
+
+fn flush_strips() {
+    let (lock, cvar) = strip_batch();
+    loop {
+        let mut drained = Vec::new();
+        {
+            let mut batch = match lock.lock() {
+                Ok(b) => b,
+                Err(_) => return,
+            };
+            let now = Instant::now();
+            let Some(earliest) = batch.pending.values().map(|p| p.due).min() else {
+                batch.scheduled = false;
+                return;
+            };
+            if earliest > now {
+                let _ = cvar.wait_timeout(batch, earliest - now);
+                continue;
+            }
+            let cutoff = now + Duration::from_millis(30);
+            let keys: Vec<isize> = batch.pending.iter().filter(|(_, p)| p.due <= cutoff).map(|(&k, _)| k).collect();
+            for key in keys {
+                if let Some(item) = batch.pending.remove(&key) {
+                    drained.push(item);
+                }
+            }
+        }
+        let mut strips = Vec::new();
+        let mut active_flags = Vec::new();
+        for item in drained {
+            if item.register {
+                let mut d = data(crate::util::hwnd(item.hwnd));
+                d.uCallbackMessage = item.message;
+                unsafe { SHAppBarMessage(ABM_NEW, &mut d) };
+            }
+            if item.flag.load(SeqCst) {
+                let r = item.bounds.rect;
+                strips.push([item.hwnd as i64, item.bounds.edge as i64, r.left as i64, r.top as i64, r.right as i64, r.bottom as i64]);
+                active_flags.push(item.flag);
+            }
+        }
+        if !strips.is_empty() {
+            crate::diag_log!("strip", "placing {} strip(s) in one helper", strips.len());
+            send_out_batch(&strips);
+        }
+        for flag in active_flags {
+            flag.store(false, SeqCst);
+        }
+    }
+}
+
 pub struct Strip {
     hwnd: isize,
     message: u32,
@@ -237,11 +325,10 @@ impl Strip {
         }
         self.retries = 0;
         let first = self.wanted.replace(wanted).is_none();
-        self.place(wanted, first);
+        let delay = if first { Duration::from_millis(25) } else { Duration::from_millis(120) };
+        self.place(wanted, first, delay);
     }
 
-    /// Explorer can forget an appbar or reset rcWork after accepting ABM_SETPOS.
-    /// Returns true just once when a new reservation has settled.
     pub fn check(&mut self, m: &crate::util::Monitor) -> bool {
         let Some(wanted) = self.wanted else { return false };
         if self.pending.load(SeqCst) || self.check_at.is_some_and(|t| t > Instant::now()) {
@@ -257,35 +344,34 @@ impl Strip {
             return self.check_at.take().is_some();
         }
         self.retries = (self.retries + 1).min(3);
-        self.place(wanted, true);
+        self.place(wanted, true, Duration::from_millis(50));
         false
     }
 
-    fn place(&mut self, wanted: Bounds, register: bool) {
-        // Slider changes can queue many sizes while Explorer is busy. The newest wins.
+    fn place(&mut self, wanted: Bounds, register: bool, delay: Duration) {
         self.pending.store(false, SeqCst);
         self.pending = Arc::new(AtomicBool::new(true));
-        let pending = self.pending.clone();
-        let (hwnd, message) = (self.hwnd, self.message);
-        self.check_at = Some(Instant::now() + Duration::from_millis([300, 1000, 4000, 15000][self.retries]));
-        ask(move || {
-            // The next size still needs this registration if it supersedes the first placement.
-            if register {
-                let mut d = data(crate::util::hwnd(hwnd));
-                d.uCallbackMessage = message;
-                unsafe { SHAppBarMessage(ABM_NEW, &mut d) };
-            }
-            if pending.load(SeqCst) {
-                let r = wanted.rect;
-                send_out([hwnd as i64, wanted.edge as i64, r.left as i64, r.top as i64, r.right as i64, r.bottom as i64]);
-                pending.store(false, SeqCst);
-            }
-        });
+        self.check_at = Some(Instant::now() + Duration::from_millis([500, 1500, 5000, 15000][self.retries]));
+        let item = PendingStrip { hwnd: self.hwnd, message: self.message, register, bounds: wanted, due: Instant::now() + delay, flag: self.pending.clone() };
+        let (lock, cvar) = strip_batch();
+        let schedule = match lock.lock() {
+            Ok(mut batch) => batch.enqueue(item),
+            Err(_) => false,
+        };
+        cvar.notify_all();
+        if schedule {
+            ask(flush_strips);
+        }
     }
 }
 impl Drop for Strip {
     fn drop(&mut self) {
         self.pending.store(false, SeqCst);
+        let (lock, cvar) = strip_batch();
+        if let Ok(mut batch) = lock.lock() {
+            batch.pending.remove(&self.hwnd);
+        }
+        cvar.notify_all();
         let h = self.hwnd;
         ask(move || {
             unsafe { SHAppBarMessage(ABM_REMOVE, &mut data(crate::util::hwnd(h))) };
@@ -293,42 +379,52 @@ impl Drop for Strip {
     }
 }
 
-/// How a second copy of the program is told to place a strip, see `place`.
 pub const PLACE: &str = "--strip";
 
-/// Windows gives the rectangle of a strip to the process that owns `Shell_TrayWnd`, in shared memory. But where our tray
-/// host is in front that is ourselves, and to its own process it gives a mere address, which means nothing to Explorer when
-/// the host passes it on. So another process has to ask.
-fn send_out(strip: [i64; 6]) {
+fn send_out_batch(strips: &[[i64; 6]]) {
     let Ok(exe) = std::env::current_exe() else { return };
-    let Ok(mut child) = Command::new(exe).arg(PLACE).args(strip.map(|n| n.to_string())).creation_flags(CREATE_NO_WINDOW.0).spawn() else { return };
-    // If Explorer hangs, so does whoever asks it, and the next request must not wait for that.
-    let since = Instant::now();
-    while matches!(child.try_wait(), Ok(None)) {
-        if since.elapsed() > Duration::from_secs(3) {
-            let _ = child.kill();
-        }
-        std::thread::sleep(Duration::from_millis(10));
+    let mut cmd = Command::new(exe);
+    cmd.arg(PLACE);
+    for strip in strips {
+        cmd.args(strip.map(|n| n.to_string()));
     }
+    let Ok(mut child) = cmd.creation_flags(CREATE_NO_WINDOW.0).spawn() else { return };
+    let waited = unsafe { WaitForSingleObject(HANDLE(child.as_raw_handle()), 3000) };
+    if waited == WAIT_TIMEOUT {
+        crate::diag_log!("strip", "helper timed out placing {} strip(s)", strips.len());
+        let _ = child.kill();
+    }
+    let _ = child.wait();
 }
-/// The other process: window, edge, left, top, right, bottom. The window must have its `Strip` already.
+
+fn parse_strip_batch(args: &[String]) -> Vec<(isize, Bounds)> {
+    if args.is_empty() || !args.len().is_multiple_of(6) {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(args.len() / 6);
+    for chunk in args.chunks_exact(6) {
+        let (Ok(h), Ok(edge)) = (chunk[0].parse::<isize>(), chunk[1].parse::<u32>()) else { continue };
+        let (Ok(left), Ok(top), Ok(right), Ok(bottom)) = (chunk[2].parse(), chunk[3].parse(), chunk[4].parse(), chunk[5].parse()) else { continue };
+        if h == 0 || !matches!(edge, ABE_TOP | ABE_BOTTOM) || left >= right || top >= bottom {
+            continue;
+        }
+        out.push((h, Bounds { edge, rect: RECT { left, top, right, bottom } }));
+    }
+    out
+}
+
 pub fn place(args: &[String]) {
-    let [h, edge, left, top, right, bottom] = args else { return };
-    let (Ok(h), Ok(edge)) = (h.parse(), edge.parse()) else { return };
-    let (Ok(left), Ok(top), Ok(right), Ok(bottom)) = (left.parse(), top.parse(), right.parse(), bottom.parse()) else { return };
-    if h == 0 || !matches!(edge, ABE_TOP | ABE_BOTTOM) || left >= right || top >= bottom {
-        return;
+    for (h, wanted) in parse_strip_batch(args) {
+        let mut d = data(crate::util::hwnd(h));
+        d.uEdge = wanted.edge;
+        d.rc = wanted.rect;
+        if unsafe { SHAppBarMessage(ABM_QUERYPOS, &mut d) } == 0 {
+            continue;
+        }
+        let Some(rect) = wanted.fit(d.rc) else { continue };
+        d.rc = rect;
+        unsafe { SHAppBarMessage(ABM_SETPOS, &mut d) };
     }
-    let wanted = Bounds { edge, rect: RECT { left, top, right, bottom } };
-    let mut d = data(crate::util::hwnd(h));
-    d.uEdge = edge;
-    d.rc = wanted.rect;
-    if unsafe { SHAppBarMessage(ABM_QUERYPOS, &mut d) } == 0 {
-        return;
-    }
-    let Some(rect) = wanted.fit(d.rc) else { return };
-    d.rc = rect;
-    unsafe { SHAppBarMessage(ABM_SETPOS, &mut d) };
 }
 
 #[cfg(test)]
@@ -374,5 +470,43 @@ mod tests {
         drop(tx);
         assert!(finish(Duration::from_secs(5)));
         assert_eq!(order.iter().collect::<Vec<_>>(), [1, 2]);
+    }
+
+    #[test]
+    fn parse_strip_batch_handles_multi_monitor_and_rejects_invalid() {
+        let valid: Vec<String> = [
+            "10", "3", "0", "1040", "1920", "1080",
+            "20", "1", "-1920", "0", "0", "40",
+            "0", "3", "0", "1040", "1920", "1080",
+            "30", "9", "0", "1040", "1920", "1080",
+            "40", "3", "100", "1040", "50", "1080",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let parsed = parse_strip_batch(&valid);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0], (10, Bounds { edge: ABE_BOTTOM, rect: RECT { left: 0, top: 1040, right: 1920, bottom: 1080 } }));
+        assert_eq!(parsed[1], (20, Bounds { edge: ABE_TOP, rect: RECT { left: -1920, top: 0, right: 0, bottom: 40 } }));
+        assert!(parse_strip_batch(&[]).is_empty());
+        assert!(parse_strip_batch(&valid[..5]).is_empty());
+    }
+
+    #[test]
+    fn strip_batch_coalesces_updates_and_preserves_register() {
+        let mut batch = StripBatch::default();
+        let flag1 = Arc::new(AtomicBool::new(true));
+        let flag2 = Arc::new(AtomicBool::new(true));
+        let now = Instant::now();
+        let b1 = Bounds { edge: ABE_BOTTOM, rect: RECT { left: 0, top: 1040, right: 1920, bottom: 1080 } };
+        let b2 = Bounds { edge: ABE_BOTTOM, rect: RECT { left: 0, top: 1020, right: 1920, bottom: 1080 } };
+        assert!(batch.enqueue(PendingStrip { hwnd: 1, message: 100, register: true, bounds: b1, due: now, flag: flag1.clone() }));
+        assert!(!batch.enqueue(PendingStrip { hwnd: 1, message: 100, register: false, bounds: b2, due: now, flag: flag2.clone() }));
+        assert!(!flag1.load(SeqCst));
+        assert!(flag2.load(SeqCst));
+        assert_eq!(batch.pending.len(), 1);
+        let item = batch.pending.get(&1).unwrap();
+        assert!(item.register);
+        assert_eq!(item.bounds, b2);
     }
 }
