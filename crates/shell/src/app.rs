@@ -669,8 +669,9 @@ impl App {
                 }
             }
             Tick::Reveal => {
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
-                    self.revealed = Some(s.m.id);
+                let pos = self.pointer();
+                if let Some(id) = self.screens.iter().find(|s| self.edge_trigger(s, pos, &self.covered)).map(|s| s.m.id) {
+                    self.revealed = Some(id);
                     self.cancel(Tick::Hide);
                     self.look_around();
                 }
@@ -1784,10 +1785,11 @@ impl App {
                 self.after(Tick::Look, 250);
             }
         } else if self.st.cfg.bar.hide != Hide::Never && !self.waiting(Tick::Reveal) {
-            if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !covered.contains(&s.m.id) && self.at_edge(s)) {
+            let pos = self.pointer();
+            if let Some(id) = self.screens.iter().find(|s| self.edge_trigger(s, pos, &covered)).map(|s| s.m.id) {
                 let delay = self.st.cfg.bar.auto_hide.reveal_ms as u64;
                 if delay == 0 {
-                    self.revealed = Some(s.m.id);
+                    self.revealed = Some(id);
                     self.cancel(Tick::Hide);
                 } else {
                     self.after(Tick::Reveal, delay);
@@ -1908,8 +1910,20 @@ impl App {
         (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, 0).0)
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
-        let edge = self.st.cfg.bar.auto_hide.edge_px.clamp(2, 12) as f32;
-        self.depth(s).is_some_and(|d| (d as f32) <= ((edge + 3.0) * s.scale).max(4.0))
+        self.at_edge_at(s, self.pointer())
+    }
+    pub fn at_edge_at(&self, s: &Overlay, pos: (i32, i32)) -> bool {
+        within_edge(&s.m, self.st.edge(s.m.id), s.scale, self.st.cfg.bar.auto_hide.edge_px, pos)
+    }
+    pub fn edge_trigger(&self, s: &Overlay, pos: (i32, i32), covered: &[isize]) -> bool {
+        let (lx, ly) = s.point(pos.0 - s.m.x, pos.1 - s.m.y);
+        edge_trigger_allowed(
+            s.side,
+            covered.contains(&s.m.id),
+            self.panel() == Some(&What::Switcher),
+            self.at_edge_at(s, pos),
+            s.hit(&self.st, lx, ly).is_some(),
+        )
     }
     fn near(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) < (crate::layout::strip(&self.st, s.ctx) + 18.0).max(80.0) * s.scale)
@@ -2802,6 +2816,18 @@ impl App {
     pub fn before(&self) -> isize {
         self.before
     }
+}
+
+pub(crate) fn edge_trigger_allowed(side: Side, covered: bool, switcher: bool, at_edge: bool, hit_surface: bool) -> bool {
+    side != Side::Here && !covered && !switcher && at_edge && !hit_surface
+}
+
+pub(crate) fn within_edge(m: &util::Monitor, edge: Edge, scale: f32, edge_px: u8, pos: (i32, i32)) -> bool {
+    if pos.0 < m.x || pos.0 >= m.x + m.w || pos.1 < m.y || pos.1 >= m.y + m.h {
+        return false;
+    }
+    let d = if edge == Edge::Bottom { m.y + m.h - pos.1 } else { pos.1 - m.y };
+    (d as f32) <= ((edge_px.clamp(2, 12) as f32 + 3.0) * scale).max(4.0)
 }
 
 /// Start the interface and stay in it until the end.

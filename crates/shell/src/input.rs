@@ -1,7 +1,7 @@
 //! Mouse, touch and keyboard input.
 use crate::acts::At;
 use crate::app::{App, Tick};
-use crate::overlay::{Cargo, Panel, Side, Slot};
+use crate::overlay::{Cargo, Panel, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
 use crate::ui::Role;
@@ -101,7 +101,7 @@ impl App {
 
     /// The pointer moved on screen `n`; if the bar is away, see whether it is being called.
     fn at_the_edge(&mut self, n: usize) {
-        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+        if self.waiting(Tick::Reveal) || !self.edge_trigger(&self.screens[n], self.last, &self.covered) {
             return;
         }
         let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
@@ -1497,6 +1497,7 @@ impl App {
     }
     pub fn open_switcher(&mut self) {
         if keys::SWITCHING.load(Relaxed) && !self.switch_all.is_empty() {
+            self.cancel(Tick::Reveal);
             self.open(What::Switcher, Some(self.here()), None);
         }
     }
@@ -1729,5 +1730,35 @@ mod tests {
         assert!(retain_selection(&mut visible, &mut selected, &[20]));
         assert!(visible.is_empty());
         assert_eq!(selected, 0);
+    }
+
+    #[test]
+    fn edge_glow_ignores_switcher_and_hovered_notifications() {
+        use crate::app::{edge_trigger_allowed, within_edge};
+        use crate::overlay::Side;
+        use smooth_core::config::Edge;
+        use smooth_platform::util::Monitor;
+
+        assert!(edge_trigger_allowed(Side::Gone, false, false, true, false));
+        assert!(!edge_trigger_allowed(Side::Panel, false, true, true, false));
+        assert!(!edge_trigger_allowed(Side::Panel, false, false, false, false));
+        assert!(!edge_trigger_allowed(Side::Panel, false, false, true, true));
+        assert!(edge_trigger_allowed(Side::Panel, false, false, true, false));
+        assert!(!edge_trigger_allowed(Side::Pill, false, false, true, true));
+        assert!(!edge_trigger_allowed(Side::Pill, false, false, false, false));
+        assert!(edge_trigger_allowed(Side::Pill, false, false, true, false));
+        assert!(!edge_trigger_allowed(Side::Here, false, false, true, false));
+        assert!(!edge_trigger_allowed(Side::Gone, true, false, true, false));
+
+        let m = Monitor { id: 1, x: -1920, y: 0, w: 1920, h: 1080, scale: 1.0, name: String::new(), primary: false };
+        assert!(within_edge(&m, Edge::Bottom, 1.0, 3, (-960, 1079)));
+        assert!(within_edge(&m, Edge::Bottom, 1.0, 3, (-960, 1074)));
+        assert!(!within_edge(&m, Edge::Bottom, 1.0, 3, (-960, 1073)));
+        assert!(!within_edge(&m, Edge::Bottom, 1.0, 3, (-960, 1080)));
+        assert!(!within_edge(&m, Edge::Bottom, 1.0, 3, (0, 1079)));
+        assert!(within_edge(&m, Edge::Top, 1.0, 3, (-100, 0)));
+        assert!(within_edge(&m, Edge::Top, 1.0, 3, (-100, 6)));
+        assert!(!within_edge(&m, Edge::Top, 1.0, 3, (-100, 7)));
+        assert!(!within_edge(&m, Edge::Top, 1.0, 3, (-1921, 0)));
     }
 }
